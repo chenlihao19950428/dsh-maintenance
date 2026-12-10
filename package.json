@@ -1,6 +1,6 @@
 {
   "name": "dsh-qwen-catalog-sync",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Refresh the Qwen Token Plan (and any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint and write new models into the DSH profile config, live — plus a one-click Web panel. Model catalog only: it does not restart the host.",
   "keywords": [
     "dsh",

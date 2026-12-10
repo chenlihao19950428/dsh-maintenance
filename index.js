@@ -58,7 +58,36 @@ const log = (ctx, level, ...args) => {
 };
 
 /** 把 id 变成好看点的显示名：qwen4-max-preview → Qwen4 Max Preview。 */
+/** 厂商缩写整体大写：glm-5.4 要显示成 GLM-5.4。 */
+const ACRONYMS = new Set(['glm', 'qwen', 'asr', 'tts', 'omni', 'moe', 'vl', 'gpt', 'llm']);
+
+/**
+ * 由 id 造一个可读的模型名：保留版本号里的点，去掉的空格用连字符补回来。
+ * `glm-5.4` → `GLM-5.4`，`kimi-k3.1-pro` → `Kimi-K3.1-Pro`。
+ * @param {string} id 模型 id
+ * @returns {string} 显示名
+ */
 function titleOf(id) {
+  return String(id)
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (ACRONYMS.has(lower)) return lower.toUpperCase();
+      const versioned = /^([A-Za-z]+)([\d.].*)$/.exec(part);
+      if (versioned) return versioned[1][0].toUpperCase() + versioned[1].slice(1) + versioned[2];
+      return part[0].toUpperCase() + part.slice(1);
+    })
+    .join('-');
+}
+
+/**
+ * 0.4.1 之前的命名规则（把点也当分隔符、用空格连接）。
+ * 只用来认出自家写进去的旧名字，好把它升级成新名字。
+ * @param {string} id 模型 id
+ * @returns {string} 旧规则下的显示名
+ */
+function legacyTitleOf(id) {
   return String(id)
     .split(/[-_.\s]+/)
     .filter(Boolean)
@@ -335,7 +364,7 @@ function discoverTargets(ctx) {
 async function syncTarget(ctx, target, options) {
   const cfg = { ...DEFAULTS, ...target };
   const ns = cfg.settingsNs;
-  const result = { provider: cfg.provider, settingsNs: ns, added: [], skipped: [], pruned: [], total: 0, error: '' };
+  const result = { provider: cfg.provider, settingsNs: ns, added: [], renamed: [], skipped: [], pruned: [], total: 0, error: '' };
 
   const descriptors = ctx.settings.describe();
   const descriptor = descriptors.find((row) => row.ns === ns);
@@ -352,6 +381,18 @@ async function syncTarget(ctx, target, options) {
 
   const current = modelsOf(providerConfig);
   const currentIds = new Set(current.map(idOf).filter(Boolean));
+
+  // 修自家旧名字：只有"name 等于旧规则产物"的条目才会被改写，手工起的名字不碰。
+  const renamed = [];
+  const currentRenamed = current.map((entry) => {
+    const id = idOf(entry);
+    const name = entry?.name;
+    if (id === undefined || typeof name !== 'string' || name !== legacyTitleOf(id)) return entry;
+    const next = titleOf(id);
+    if (next === name) return entry;
+    renamed.push({ id, from: name, to: next });
+    return { ...entry, name: next };
+  });
   const remoteIds = await fetchRemoteIds(baseURL, apiKey, cfg.timeoutMs);
   result.total = remoteIds.length;
 
@@ -402,7 +443,7 @@ async function syncTarget(ctx, target, options) {
     });
   }
 
-  let next = [...current];
+  let next = [...currentRenamed];
   if (options.prune === true) {
     const remoteSet = new Set(remoteIds);
     next = next.filter((entry) => {
@@ -414,7 +455,8 @@ async function syncTarget(ctx, target, options) {
   }
   next = [...next, ...additions.map((row) => row.entry)];
 
-  const changed = additions.length > 0 || result.pruned.length > 0;
+  result.renamed = renamed;
+  const changed = additions.length > 0 || result.pruned.length > 0 || renamed.length > 0;
   if (options.apply !== true || !changed) {
     result.applied = false;
     result.changed = changed;
@@ -445,7 +487,10 @@ function renderReport(value) {
       continue;
     }
     const verb = row.applied ? '已写入并热生效' : value.dryRun ? '预览（未写入）' : '未写入';
-    lines.push(`${row.applied ? '➕' : '🔍'} ${head}，新增 ${row.added.length} 个 / 移除 ${row.pruned.length} 个 —— ${verb}`);
+    lines.push(
+      `${row.applied ? '➕' : '🔍'} ${head}，新增 ${row.added.length} 个 / 改名 ${(row.renamed ?? []).length} 个 / 移除 ${row.pruned.length} 个 —— ${verb}`,
+    );
+    for (const item of row.renamed ?? []) lines.push(`   · 改名 ${item.id}：${item.from} → ${item.to}`);
     for (const item of row.added) {
       const cap = item.capabilities;
       const tag = item.fromCatalog ? '目录已知，只登记 id' : `图片=${cap.image ? '是' : '否'} 推理=${cap.reasoning ? '是' : '否'} developer=${cap.developerRole ? '是' : '否'}`;
