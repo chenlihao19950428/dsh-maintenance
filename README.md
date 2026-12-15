@@ -14,14 +14,16 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
   - 探活同时判断：chat 可用 / 是否认 `developer` 角色 / 是否支持 `reasoning_effort` / 是否吃图片输入
   - 图片 / 视频 / 音频 / 路由类模型按 id 正则自动跳过，不混进文本选择器
   - 目录里已有的 id 只登记 `{ id }`（其余字段继承目录），目录没有的才写全字段
-- 🖥 **Web 面板**：DSH Web 左栏「模型目录」→ 一张卡，预览 / 刷新 / 重新读取，点一下就行
+- 🖥 **Web 面板**：DSH Web 左栏「维护」→ 两张卡：**DSH 更新**（检查新版本 / 发布说明 / 兼容预检 / 一键升级）与**模型目录**（预览 / 刷新 / 重新读取），点一下就行
+- ⬆️ **DSH 本体更新**（0.5.0 起）：查 npm 上的 `@deepseek-ai/dsh` 新版，确认后装新树 → 双校验 → 精确兼容复检 → 换树（旧树保留 `.bak-<旧版本>` 可回滚）→ 自动安排重启
 - 🤖 **Agent 工具**：`sync_model_catalog`（`apply: true` 才写），默认 dry run
-- 🪶 **没有额外运行时依赖**：只做模型目录这一件事；panel 走宿主自带的 `webServer` 路由，不引入别的插件
+- 🪶 **没有额外运行时依赖**：panel 走宿主自带的 `webServer` 路由；重启经 `dsh-restart-planner` **可选**懒加载，没装就提示手动重启
 
 ## 它不做什么
 
-- **不重启宿主**。装/升级插件后需要重载时，用宿主自带的 `self_restart`（或手动重启）；
-  本插件 0.4.0 起不再挂任何重启入口，也不再依赖 `dsh-restart-planner`。
+- **不主动重启宿主**。只有「DSH 更新」卡完成换树后才安排一次重启（经可选的
+  `dsh-restart-planner`，没装就提示找 agent `self_restart` 或手动重启）；
+  模型目录卡写配置永远热生效、不重启。
 - **不处理非 OpenAI 兼容的 `/models`**（见下面的适用范围）。
 - **不猜模型容量**：目录里没有的模型只写探得到的字段；需要固定 `contextWindow`/`maxTokens` 时用 `modelDefaults`。
 
@@ -57,7 +59,7 @@ dsh plugin --profile desktop add dsh-qwen-catalog-sync
 
 装完怎么确认真的通了：
 
-1. 重启后左栏出现「模型目录」；
+1. 重启后左栏出现「维护」；
 2. 打开面板，卡片上显示 `qwen-token-plan-cn · 本地已登记 N 个`（N > 0 说明路由和配置读取都通）；
 3. 点「检查是否有新模型」应打出「远端 M 个模型 / 新增 K」，**这一步不写配置**；
 4. 点「刷新模型目录」写回，再打开模型选择器看新 id。
@@ -96,9 +98,28 @@ dsh plugin --profile desktop add dsh-qwen-catalog-sync
 | `mediaIdPatterns` | 媒体正则 | 命中的 id 按媒体模型跳过 |
 | `autoSyncMinutes` | `0` | 定时自动同步间隔 |
 
+## DSH 更新卡（0.5.0 起）
+
+路由族 `/dsh-qwen-catalog/update/*`（与模型目录路由同一宿主准入）：
+
+| 路由 | 作用 |
+| --- | --- |
+| `GET /update/status?force=1` | 当前版本/安装目录、npm dist-tags、最近 8 个版本及发布时间、GitHub 发布说明（中文段）、兼容预检 |
+| `POST /update/run` | 启动升级 `{version?, confirmBlockers?}`；有不兼容插件且未显式确认 → 409 附 blockers |
+| `GET /update/progress` | 当前任务的步骤进度（running/succeeded/failed） |
+| `POST /update/restart` | 单独安排一次宿主重启（可选 planner） |
+
+流水线：定位安装目录 → 校验目标版本存在 → 兼容预检（估算）→ 装新树到 `<root>-next`
+→ `npm install-scripts approve` + `rebuild` → `--version` / `--profile <name> --dump-config`
+双校验 → **按新树卫星包实际版本精确复检** → 换树（旧树 → `<root>.bak-<旧版本>`）→ 安排重启。
+
+安全边界：任一步失败不动当前安装树；同一时刻只允许一个升级任务；不兼容插件必须
+显式确认「仍要升级（跳过不兼容插件）」；`@deepseek-ai/cordis`/`schemastery` 等独立库
+按安装树实际版本判定，不跟核心版本线误报。
+
 ## Web 面板
 
-宿主侧 2 条路由，全部过宿主自己的 `connection.requestRejection` 准入闸（与 `/api` 同一道门）：
+宿主侧模型目录 2 条路由 + DSH 更新 4 条路由，全部过宿主自己的 `connection.requestRejection` 准入闸（与 `/api` 同一道门）：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |

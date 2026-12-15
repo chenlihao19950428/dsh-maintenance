@@ -17,7 +17,9 @@ window.__ModuleLoader__.load({
     function routePath(path) {
       const relative = path.replace(/^\/+/, '');
       if (typeof document === 'undefined' || document.baseURI === undefined) return `/${relative}`;
-      return new URL(relative, document.baseURI).pathname;
+      const url = new URL(relative, document.baseURI);
+      // 保留查询串（例如 /update/status?force=1），否则「检查更新」无法绕过宿主缓存。
+      return url.pathname + url.search;
     }
 
     /**
@@ -70,6 +72,11 @@ window.__ModuleLoader__.load({
       .mcs-details summary { cursor: pointer; font-size: 12.5px; opacity: .7; margin-top: 8px; }
       .mcs-list { columns: 2; column-gap: 20px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; opacity: .75; margin: 6px 0 0; padding-left: 18px; }
       .mcs-busy { font-size: 12.5px; opacity: .7; }
+      .mcs-warn { color: #d97706; }
+      .mcs-ver { font-size: 14px; font-weight: 600; }
+      .mcs-steps { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; line-height: 1.9; font-family: var(--font-mono, ui-monospace, monospace); }
+      .mcs-step-detail { margin: 2px 0 6px; padding: 6px 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; background: color-mix(in srgb, currentColor 5%, transparent); }
+      .mcs-notes { max-height: 320px; overflow: auto; }
     `;
 
     /** 侧边栏图标：齿轮 + 刷新箭头，跟常见"维护"入口贴近。 */
@@ -121,17 +128,21 @@ window.__ModuleLoader__.load({
       const [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState('');
       const [error, setError] = React.useState('');
+      const mountedRef = React.useRef(true);
 
       const loadStatus = React.useCallback(async () => {
         try {
-          setStatus(await call('/status'));
+          const value = await call('/status');
+          if (mountedRef.current) setStatus(value);
         } catch (err) {
-          setError(String(err?.message ?? err));
+          if (mountedRef.current) setError(String(err?.message ?? err));
         }
       }, []);
 
       React.useEffect(() => {
+        mountedRef.current = true;
         void loadStatus();
+        return () => { mountedRef.current = false; };
       }, [loadStatus]);
 
       const run = async (apply) => {
@@ -139,12 +150,13 @@ window.__ModuleLoader__.load({
         setError('');
         try {
           const value = await call('/sync', { method: 'POST', body: { apply } });
+          if (!mountedRef.current) return;
           setResult(value);
           if (value.ok === true) await loadStatus();
         } catch (err) {
-          setError(String(err?.message ?? err));
+          if (mountedRef.current) setError(String(err?.message ?? err));
         } finally {
-          setBusy('');
+          if (mountedRef.current) setBusy('');
         }
       };
 
@@ -212,13 +224,246 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 「DSH 更新」卡：查新版本 → 看更新内容与兼容预检 → 确认后一键升级。 */
+    function UpdateCard() {
+      const [status, setStatus] = React.useState(null);
+      const [job, setJob] = React.useState(null);
+      const [busy, setBusy] = React.useState('');
+      const [error, setError] = React.useState('');
+      const [confirm, setConfirm] = React.useState(0); // 0 无 / 1 常规确认 / 2 不兼容确认
+      const [serverBlockers, setServerBlockers] = React.useState([]); // 409 带回的 blockers（可能为空数组＝预检不可用类风险）
+      const [serverBlockersSet, setServerBlockersSet] = React.useState(false); // 409 是否明确给出了 blockers（含空数组）
+      const pollRef = React.useRef(null);
+      const mountedRef = React.useRef(true);
+      const inFlightRef = React.useRef(false);
+
+      const loadStatus = React.useCallback(async (force) => {
+        if (!mountedRef.current) return;
+        setBusy('check');
+        setError('');
+        try {
+          const value = await call(`/update/status${force ? '?force=1' : ''}`);
+          if (!mountedRef.current) return;
+          if (value.ok === false) {
+            // 失败不覆盖上次成功的 status；首次就失败时 status 保持 null。
+            setError(value.error ?? '读取失败');
+          } else {
+            setStatus(value);
+            setServerBlockers([]);
+            setServerBlockersSet(false);
+            setConfirm(0);
+            setJob((prev) => (prev !== null && prev.state === 'interrupted' ? null : prev));
+          }
+        } catch (err) {
+          if (mountedRef.current) setError(String(err?.message ?? err));
+        } finally {
+          if (mountedRef.current) setBusy('');
+        }
+      }, []);
+
+      const stopPolling = React.useCallback(() => {
+        if (pollRef.current !== null) { clearInterval(pollRef.current); pollRef.current = null; }
+      }, []);
+
+      const startPolling = React.useCallback(() => {
+        if (pollRef.current !== null) return;
+        pollRef.current = setInterval(async () => {
+          if (inFlightRef.current) return; // 上一次请求未回则跳过本次，避免堆叠乱序
+          inFlightRef.current = true;
+          let timer = null;
+          try {
+            const value = await Promise.race([
+              call('/update/progress'),
+              new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 10000); }),
+            ]);
+            if (!mountedRef.current) return;
+            const j = value.job ?? null;
+            if (value.ok === false || j === null) {
+              // job 是宿主内存态，重启后会消失：停轮询、靠 status 版本号变化判断升级完成；
+              // 保留最后一次非空 job 视图，不抹掉成功/失败结果。
+              // 本地合成的 running 降级为 interrupted，否则 effect 会据它重新点醒轮询，死循环。
+              setJob((prev) => (prev !== null && prev.state === 'running' ? { ...prev, state: 'interrupted' } : prev));
+              // status.job 可能还停在 running，一并清掉，避免宿主重启后按钮永久禁用。
+              setStatus((prev) => (prev !== null && prev.job ? { ...prev, job: null } : prev));
+              stopPolling();
+              void loadStatus(false);
+              return;
+            }
+            setJob(j);
+            if (j.state !== 'running') { stopPolling(); void loadStatus(false); }
+          } catch { /* 宿主重启间隙可能短暂失联（含 10s 无响应），继续轮询 */ }
+          finally {
+            if (timer !== null) clearTimeout(timer);
+            inFlightRef.current = false;
+          }
+        }, 1500);
+      }, [loadStatus, stopPolling]);
+
+      React.useEffect(() => { void loadStatus(false); }, [loadStatus]);
+      React.useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; stopPolling(); };
+      }, [stopPolling]);
+      React.useEffect(() => {
+        if (status?.job?.state === 'running' || job?.state === 'running') startPolling();
+      }, [status, job, startPolling]);
+
+      const start = async (confirmBlockers) => {
+        setBusy('start');
+        setError('');
+        setConfirm(0);
+        try {
+          const value = await call('/update/run', { method: 'POST', body: { confirmBlockers } });
+          if (!mountedRef.current) return;
+          if (value.ok === true && value.started !== false) {
+            setServerBlockers([]);
+            setServerBlockersSet(false);
+            setJob({ state: 'running', version: value.version, steps: [], startedAt: new Date().toISOString(), restart: null, backupRoot: null, error: null });
+            startPolling();
+          } else if (Array.isArray(value.blockers)) {
+            // 409：blockers 可能是空数组（兼容预检不可用类风险），同样要进二次确认。
+            setServerBlockers(value.blockers);
+            setServerBlockersSet(true);
+            setConfirm(2);
+            setError(value.error ?? '存在不兼容插件');
+          } else {
+            setError(value.error ?? '启动升级失败');
+          }
+        } catch (err) {
+          if (mountedRef.current) setError(String(err?.message ?? err));
+        } finally {
+          if (mountedRef.current) setBusy('');
+        }
+      };
+
+      const running = job?.state === 'running' || status?.job?.state === 'running';
+      // 409 明确带回 blockers 时优先（含空数组），否则用 status 预检结果。
+      const blockers = serverBlockersSet ? serverBlockers : (status?.compat?.blockers ?? []);
+      const compatSkipped = status?.compat?.skipped ?? [];
+      const skippedNote = compatSkipped.length > 0 ? `（${compatSkipped.length} 项无法判定已跳过）` : '';
+      const latest = status?.latest ?? '';
+      const publishedAt = (status?.recent ?? []).find((row) => row.version === latest)?.publishedAt ?? '';
+
+      const stepIcon = (state) => (state === 'ok' ? '✓' : state === 'fail' ? '✗' : '⏳');
+
+      const jobView = job === null ? null : h(
+        'div',
+        { style: { marginTop: 12 } },
+        job.state === 'succeeded'
+          ? h('p', { className: `mcs-meta ${job.restart?.scheduled === false ? 'mcs-warn' : 'mcs-ok'}`, style: { fontSize: 13 } },
+              `已升级到 ${job.version}。${job.restart?.scheduled
+                ? '宿主将在数秒后自动重启，稍后刷新本页即可。'
+                : job.restart?.scheduled === false
+                  ? `需手动重启：${job.restart?.hint ?? '请重启宿主使新版本生效。'}`
+                  : (job.restart?.hint ?? '请重启宿主使新版本生效。')}`)
+          : job.state === 'failed'
+            ? h('p', { className: 'mcs-meta mcs-err', style: { fontSize: 13 } }, `升级失败：${job.error ?? '未知错误'}`)
+            : job.state === 'interrupted'
+              ? h('p', { className: 'mcs-meta mcs-warn', style: { fontSize: 13 } }, '宿主已重启，升级状态未知，请点『检查更新』核对版本。')
+              : h('p', { className: 'mcs-meta mcs-busy' }, `正在升级到 ${job.version}…请勿关闭宿主服务。`),
+        job.backupRoot ? h('p', { className: 'mcs-meta' }, `旧版本保留在 ${job.backupRoot}，可回滚。`) : null,
+        (job.steps ?? []).length > 0
+          ? h('ul', { className: 'mcs-steps' }, job.steps.map((row, i) =>
+              h('li', { key: i },
+                h('span', { className: row.state === 'fail' ? 'mcs-err' : row.state === 'ok' ? 'mcs-ok' : '' }, `${stepIcon(row.state)} ${row.text}`),
+                row.state === 'fail' && row.detail ? h('div', { className: 'mcs-step-detail' }, row.detail) : null,
+              ),
+            ))
+          : null,
+        job.state === 'succeeded'
+          ? h('div', { className: 'mcs-row' },
+              h('button', { className: 'mcs-btn mcs-btn-primary', onClick: () => location.reload() }, '刷新页面'),
+              h('button', { className: 'mcs-btn', onClick: () => void loadStatus(true) }, '重新读取状态'),
+            )
+          : null,
+      );
+
+      return h(
+        Card,
+        {
+          title: 'DSH 更新',
+          aside: status === null || status.ok === false ? null : h(
+            'span',
+            { className: 'mcs-pill' },
+            (!status.current || !status.current.version || status.registryError) ? '检查失败，未确认' : status.updateAvailable ? `有新版 ${latest}` : `已是最新 ${status.current.version}`,
+          ),
+        },
+        h('p', { className: 'mcs-meta' },
+          '检查 DSH 本体（@deepseek-ai/dsh）的新版本。升级会装一棵新树、校验通过后替换当前安装并重启宿主；旧树保留可回滚。有插件不兼容时会先警告，需显式确认。'),
+        status === null
+          ? (error !== ''
+              ? h('div', null,
+                  h('p', { className: 'mcs-meta mcs-err' }, error),
+                  h('button', { className: 'mcs-btn', disabled: busy !== '', onClick: () => void loadStatus(true) }, '重试'))
+              : h('p', { className: 'mcs-meta' }, busy === 'check' ? '正在查询 npm registry…' : '读取中…'))
+          : h(
+              'div',
+              null,
+              h('p', { className: 'mcs-meta mcs-ver' },
+                `当前 ${status.current?.version ?? '未知'}${status.updateAvailable ? ` → 最新 ${latest}` : ''}${publishedAt ? `（发布于 ${String(publishedAt).slice(0, 10)}）` : ''}`),
+              status.registryError ? h('p', { className: 'mcs-meta mcs-err' }, `查询 registry 失败：${status.registryError}`) : null,
+              status.updateAvailable && status.notes
+                ? h('details', { className: 'mcs-details', open: true },
+                    h('summary', null, '更新内容（发布说明）'),
+                    h('pre', { className: 'mcs-pre mcs-notes' }, status.notes))
+                : null,
+              status.updateAvailable && status.compat
+                ? (blockers.length > 0
+                    ? h('div', { className: 'mcs-meta mcs-err' },
+                        h('p', { style: { margin: '6px 0 2px' } }, `⚠ ${blockers.length} 个插件与 ${latest} 不兼容，升级后会被宿主跳过（功能失效）：`),
+                        h('ul', { style: { margin: '2px 0', paddingLeft: 18 } }, blockers.map((b, i) =>
+                          h('li', { key: i }, `${b.name} ${b.installed}（${b.failed?.length ?? 0} 项版本范围不满足${b.failed?.[0]?.peer ? `，如 ${b.failed[0].peer} ${b.failed[0].range ?? ''}` : ''}）`))),
+                        h('p', { style: { margin: '2px 0' } }, `建议等这些插件发布兼容版本后再升级。${skippedNote}`))
+                    : status.compat.error
+                      ? h('p', { className: 'mcs-meta mcs-warn' }, `兼容预检不可用：${status.compat.error}${skippedNote}`)
+                      : h('p', { className: 'mcs-meta mcs-ok' },
+                          compatSkipped.length > 0
+                            ? `兼容预检：检查 ${status.compat.checked} 个插件，未发现不兼容（${compatSkipped.length} 项无法判定已跳过）`
+                            : `兼容预检：检查 ${status.compat.checked} 个插件，全部兼容`))
+                : null,
+              error !== '' ? h('p', { className: 'mcs-meta mcs-err' }, error) : null,
+              confirm === 1
+                ? h('div', { className: 'mcs-meta mcs-warn' },
+                    h('p', null, `确认升级到 ${latest}？将替换安装树并自动重启宿主（短暂停机约 20 秒），旧树保留可回滚。`),
+                    h('div', { className: 'mcs-row' },
+                      h('button', { className: 'mcs-btn mcs-btn-primary', disabled: busy !== '', onClick: () => void start(false) }, '确认升级'),
+                      h('button', { className: 'mcs-btn', onClick: () => { setConfirm(0); setError(''); setServerBlockersSet(false); setServerBlockers([]); } }, '取消')))
+                : null,
+              confirm === 2
+                ? h('div', { className: 'mcs-meta mcs-err' },
+                    h('p', null, blockers.length > 0
+                      ? `仍要升级到 ${latest}？不兼容的插件会被跳过：${blockers.map((b) => b.name).join('、')}。它们的功能将失效，直到发布兼容版本。${compatSkipped.length > 0 ? `另有 ${compatSkipped.length} 项无法判定：${compatSkipped.join('、')}。` : ''}`
+                      : compatSkipped.length > 0
+                        ? `有 ${compatSkipped.length} 项插件/依赖版本无法判定：${compatSkipped.join('、')}。继续升级可能使它们失效，是否继续？`
+                        : '存在未确认的升级风险（兼容预检不可用或插件不兼容），强制继续可能使部分插件失效。'),
+                    h('div', { className: 'mcs-row' },
+                      h('button', { className: 'mcs-btn mcs-btn-primary', disabled: busy !== '', onClick: () => void start(true) }, '仍要升级（跳过不兼容插件）'),
+                      h('button', { className: 'mcs-btn', onClick: () => { setConfirm(0); setError(''); setServerBlockersSet(false); setServerBlockers([]); } }, '取消')))
+                : null,
+              h('div', { className: 'mcs-row' },
+                status.updateAvailable && confirm === 0
+                  ? h('button', {
+                      className: 'mcs-btn mcs-btn-primary',
+                      disabled: busy !== '' || running,
+                      onClick: () => setConfirm(blockers.length > 0 || status.compat?.error || compatSkipped.length > 0 ? 2 : 1),
+                    }, busy === 'start' ? '启动中…' : `升级到 ${latest}`)
+                  : null,
+                h('button', { className: 'mcs-btn', disabled: busy !== '' || running || confirm !== 0, onClick: () => void loadStatus(true) },
+                  busy === 'check' ? '检查中…' : '检查更新'),
+              ),
+            ),
+        jobView,
+      );
+    }
+
     function Panel() {
       return h(
         'div',
         { className: 'mcs-root' },
         h('style', null, css),
-        h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '模型目录')),
-        h('p', { className: 'mcs-sub' }, '刷新 Qwen Token Plan 的模型目录。点一下就好，不用再找 agent 代劳。'),
+        h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '维护')),
+        h('p', { className: 'mcs-sub' }, 'DSH 本体更新与 Qwen Token Plan 模型目录维护。点一下就好，不用再找 agent 代劳。'),
+        h(UpdateCard, null),
         h(CatalogCard, null),
       );
     }
@@ -232,7 +477,7 @@ window.__ModuleLoader__.load({
         );
         const offNav = ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
-            { name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => '模型目录' },
+            { name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => '维护' },
             MaintenanceIcon,
           ),
         );

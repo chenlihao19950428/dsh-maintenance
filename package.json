@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwen-catalog-sync",
-  "version": "0.4.1",
-  "description": "Refresh the Qwen Token Plan (and any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint and write new models into the DSH profile config, live — plus a one-click Web panel. Model catalog only: it does not restart the host.",
+  "version": "0.5.0",
+  "description": "Maintenance panel for DSH: check & one-click upgrade the DSH host itself (@deepseek-ai/dsh) with plugin-compatibility preflight and rollback-safe tree swap, plus refresh the Qwen Token Plan (any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint, live.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -11,6 +11,8 @@
     "qwen-token-plan",
     "token-plan",
     "model-catalog",
+    "self-update",
+    "maintenance",
     "llm"
   ],
   "license": "MIT",
@@ -26,12 +28,15 @@
   "files": [
     "index.js",
     "web-ui.js",
+    "shared.js",
+    "self-update.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+**新增「DSH 更新」卡：检查并一键升级 DSH 本体。** 面板入口改回「维护」（模型目录卡保留）。
+
+- 检查 `@deepseek-ai/dsh` 的 npm dist-tags/latest 与发布时间，拉 GitHub 发布说明（中文段，拉不到自动降级）。
+- 升级前做**插件兼容预检**：profile 每个依赖的 `peerDependencies`（`@deepseek-ai/*`）与 `engines.dsh` 对目标版本做 semver 判定；有不兼容插件时红字列出，必须显式确认「仍要升级（跳过不兼容插件）」才继续。
+- 升级流水线：装新树到 `<安装目录>-next` → `npm install-scripts approve` + `rebuild` → `--version` / `--profile <name> --dump-config` 双校验 → **按新树卫星包实际版本精确复检** → 换树（旧树保留为 `<安装目录>.bak-<旧版本>` 可回滚）→ 经 restart-planner 安排重启。
+- restart-planner 是**可选**依赖（懒加载，没装就提示手动重启/找 agent `self_restart`），不再出现 0.3.x 的整卡红字。
+- 任一步失败不动当前安装树；同一时刻只允许一个升级任务；面板实时显示步骤进度。
+- 路由族 `/dsh-qwen-catalog/update/status|run|progress|restart`，与模型目录路由同一宿主准入（`connection.requestRejection`）。
+- 公共件抽到 `shared.js`（准入/JSON/profile 目录/planner 懒加载），`web-ui.js` 与 `self-update.js` 共用。
+
 ## 0.4.1
 
 **修复新模型显示名丢点、厂商缩写不大写的问题。**

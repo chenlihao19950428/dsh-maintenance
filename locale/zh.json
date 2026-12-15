@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "模型目录刷新",
-    "description": "向上游 provider 的 /models 拉一次模型清单，把本地配置里还没有的模型登记进来。默认只预览，apply 后写回 profile 配置并热生效，不用重启宿主；非对话模型（图片/视频生成）会被一次探活请求筛掉。",
+    "title": "维护（DSH 更新 + 模型目录）",
+    "description": "两张卡：① DSH 更新 —— 检查 @deepseek-ai/dsh 新版本、看发布说明与插件兼容预检，确认后一键升级（装新树→校验→换树→重启，旧树保留可回滚）；② 模型目录 —— 向上游 provider 的 /models 拉一次模型清单，把本地配置里还没有的模型登记进来，默认只预览，apply 后写回 profile 配置并热生效；非对话模型会被一次探活请求筛掉。",
     "detail": "docs/DETAIL.md"
   }
 }
