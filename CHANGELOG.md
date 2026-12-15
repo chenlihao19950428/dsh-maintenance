@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2
+
+**修复 DSH 0.3 升级后维护页两张卡都报「需要先登录 DSH / not admitted」，并恢复「宿主重启」卡。**
+
+- 准入：DSH 0.3 移除了 `connection.requestRejection`，改由 `webServer` 路由的 `auth` 策略（默认 `required`，走 token cookie）在 handler 之前鉴权；旧回退把经 `startroot.cn/dsh/` 反代的请求（Host 非 loopback）一律 403。现在检测到 0.3+ 的 `connection` 服务（无 `requestRejection`）就交给 webServer 自己判；仅极老宿主才退回 loopback 检查。
+- 面板恢复独立的「宿主重启」卡（v0.3.1 曾被 0.4.0 移除）：`GET /restart`、`POST /restart/schedule`、`POST /restart/cancel`，经可选懒加载的 `dsh-restart-planner/core` 排程/撤销，页面自动重连。
+- 修复 0.5.0 起 DSH 更新卡与模型目录卡在 0.3 上全部 403 的问题。
+
 ## 0.5.1
 
 **修复「更新内容（发布说明）」残留 HTML 片段的问题。**

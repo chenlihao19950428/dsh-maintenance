@@ -65,10 +65,12 @@ export async function readJsonBody(request) {
 /**
  * 跑一遍宿主的请求准入。
  *
- * dsh web 的 `connection` 服务带 `requestRejection`：它就是宿主自己 API 用的那道
- * 门（token / cookie / Origin / Host）。拿不到这个服务时（老宿主）退回只认
- * loopback + 同源，绝不放行一个来源不明的 POST —— 这些路由能改 profile 配置、
- * 甚至换掉宿主安装树。
+ * 0.2.x：`connection` 服务带 `requestRejection`，它就是宿主自己 API 用的那道门
+ * （token / cookie / Origin / Host）。
+ * 0.3+：`requestRejection` 已移除，鉴权改由 webServer 路由的 `auth` 策略在调用
+ * handler 之前完成（默认 `required`，走 token cookie）。这时只要 `connection`
+ * 服务在，就说明是 0.3+ 新宿主，放行给 webServer 自己判。
+ * 极老宿主拿不到 `connection` 服务时才退回只认 loopback + 同源。
  */
 export function rejectionOf(ctx, request) {
   const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined;
@@ -82,6 +84,7 @@ export function rejectionOf(ctx, request) {
       return 403;
     }
   }
+  if (connection !== undefined) return undefined;
   const host = String(request.headers.host ?? '');
   const authority = host.replace(/:\d+$/, '').toLowerCase();
   const loopback = authority === '127.0.0.1' || authority === 'localhost' || authority === '[::1]' || authority === '::1';

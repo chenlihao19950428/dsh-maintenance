@@ -15,7 +15,15 @@
  * @module dsh-qwen-catalog-sync/web-ui
  */
 
-import { PREFIX, rejectionOf, sendJson, readJsonBody } from './shared.js';
+import {
+  PREFIX,
+  UI_RESTART,
+  rejectionOf,
+  sendJson,
+  readJsonBody,
+  restartPlanner,
+  plannerOptions,
+} from './shared.js';
 import { mountSelfUpdate } from './self-update.js';
 
 /** 本地已登记的模型 id（只读，给面板显示"本地 N 个"）。 */
@@ -94,6 +102,58 @@ export function mountWebUi(ctx, runSync, targets) {
             prune: body.prune === true,
             provider: typeof body.provider === 'string' && body.provider.trim() !== '' ? body.provider.trim() : undefined,
           });
+        }),
+      },
+      {
+        kind: 'exact',
+        path: `${PREFIX}/restart`,
+        handler: wrap('GET', async () => {
+          const { core, plan } = await restartPlanner(ctx);
+          const status = await core.collectStatus(plannerOptions(ctx, plan, port()));
+          return {
+            ok: true,
+            self: status.self,
+            plan: status.plan ?? null,
+            planError: status.planError ?? null,
+            pending: status.pending ?? null,
+            last: status.last ?? null,
+            stateDir: status.stateDir,
+          };
+        }),
+      },
+      {
+        kind: 'exact',
+        path: `${PREFIX}/restart/schedule`,
+        handler: wrap('POST', async (request) => {
+          const body = await readJsonBody(request);
+          const delay = Number.isFinite(Number(body.delaySeconds)) ? Math.max(0, Math.round(Number(body.delaySeconds))) : UI_RESTART.delaySeconds;
+          const { core, plan } = await restartPlanner(ctx);
+          const result = await core.scheduleRestart({
+            ...plannerOptions(ctx, plan, port()),
+            schedule: {
+              delaySeconds: delay,
+              quietSeconds: UI_RESTART.quietSeconds,
+              maxWaitSeconds: UI_RESTART.maxWaitSeconds,
+              reason: typeof body.reason === 'string' ? body.reason : 'Web 面板手动重启',
+            },
+            dryRun: body.dryRun === true,
+          });
+          return {
+            ok: true,
+            id: result.id,
+            helperPid: result.helperPid ?? null,
+            schedule: result.schedule ?? null,
+            plan: result.plan ?? null,
+          };
+        }),
+      },
+      {
+        kind: 'exact',
+        path: `${PREFIX}/restart/cancel`,
+        handler: wrap('POST', async () => {
+          const { core, plan } = await restartPlanner(ctx);
+          const result = await core.cancelPending(plannerOptions(ctx, plan, port()));
+          return { ok: result.ok === true, ...result };
         }),
       },
     ];
