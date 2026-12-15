@@ -176,11 +176,21 @@ async function releaseNotes(version) {
     let text = body;
     const cn = text.indexOf('id="cn-');
     const en = text.indexOf('id="en-');
-    if (cn !== -1 && en > cn) text = text.slice(cn, en);
+    if (cn !== -1) {
+      // 从标记所在的开标签起切，避免把 `id="cn-…">` 的尾巴留在正文里。
+      const start = text.lastIndexOf('<', cn);
+      const end = en > cn ? text.lastIndexOf('<', en) : text.length;
+      text = text.slice(start === -1 ? cn : start, end === -1 ? text.length : end);
+    } else if (en !== -1) {
+      const start = text.lastIndexOf('<', en);
+      text = text.slice(start === -1 ? en : start);
+    }
     text = text
+      .replace(/<!--[\s\S]*?-->/g, '')
       .replace(/<[^>]+>/g, '')
       .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+      .replace(/^#{1,6}\s+/gm, '')
       .replace(/\r/g, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();

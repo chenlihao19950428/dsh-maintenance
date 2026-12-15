@@ -1,6 +1,6 @@
 {
   "name": "dsh-qwen-catalog-sync",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Maintenance panel for DSH: check & one-click upgrade the DSH host itself (@deepseek-ai/dsh) with plugin-compatibility preflight and rollback-safe tree swap, plus refresh the Qwen Token Plan (any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint, live.",
   "keywords": [
     "dsh",
