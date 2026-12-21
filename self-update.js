@@ -5,10 +5,23 @@
  * 确认后执行升级流水线：
  *   装新树到 <root>-next → 批准 install scripts + rebuild → --version /
  *   --dump-config 双校验 → 按新树实测版本精确复检兼容 → 换树（旧树保留为
- *   <root>.bak-<旧版本>）→ 经 restart-planner（可选）安排重启。
+ *   <旧版本>.bak-<旧版本>）→ 经 restart-planner（可选）安排重启。
+ *
+ * **平台边界（重要）**：这条流水线只服务于「自己管理安装树」的宿主，具体是
+ * Linux/macOS 上 npm 安装、由 systemd 等进程管理器拉起的服务端宿主（本机
+ * DSH Web）。以下情况整张卡与全部 /update/* 路由都不挂载、不出现在界面上：
+ *   - 桌面端（Windows/macOS 打包版，进程本身是 Electron，或 profile 是
+ *     desktop）——它有自己的内置更新器，插件不该去动它的 app.asar；
+ *   - 非 Linux/macOS 平台（win32 的安装树是 .cmd 启动器，没有 lib/bin.js，
+ *     rename 换树也会被占用文件挡住）；
+ *   - 宿主自带安装信息（DSH_INSTALL_DIR/DSH_INSTALL_ROOT）不在本机文件系统
+ *     上（例如源码检出、只读镜像、容器里的 dist）。
+ * 因此用户在别的机器上装这一个插件即可，不需要再装 restart-planner 之类的
+ * 外部插件：升级后的重启由这里自己安排（懒加载 restart-planner，没装就降级成
+ * 手动重启提示，绝不让整张卡报错）。
  *
  * 安全边界：
- * - 全部路由走与模型目录卡相同的宿主准入（connection.requestRejection）。
+ * - 全部路由走与模型目录卡相同的宿主准入（0.3 起托管给 webServer 默认鉴权）。
  * - 有插件不兼容时必须显式 confirmBlockers 才肯换树；换树前还有一道按新树
  *   实际卫星包版本的精确复检，预估漏掉的这里兜住。
  * - 任一前置步骤失败都不动当前安装树；暂存目录保留供排查。
@@ -26,6 +39,8 @@ import { PREFIX, profileDirOf, restartPlanner, plannerOptions, sendJson, readJso
 const PKG = '@deepseek-ai/dsh';
 const GH_REPO = 'deepseek-ai/deepseek-harness';
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/** 只有这些平台按「npm 安装、能就地换树」处理；win32 直接不挂载。 */
+const NPM_PLATFORMS = new Set(['linux', 'darwin']);
 
 /** 当前升级任务（进程内存态；重启后自然清空，面板以版本号变化判断完成）。 */
 let job = null;
@@ -33,12 +48,74 @@ let job = null;
 let regCache = null;
 let semverCache;
 
+/* ---------------------------------------------------------------- 运行环境判定 */
+
+function isInside(path, root) {
+  if (!root) return false;
+  const key = root.replace(/[\\/]+$/, '');
+  if (key === '') return false;
+  return path === key || path.startsWith(`${key}/`) || path.startsWith(`${key}\\`);
+}
+
+/**
+ * 判断当前宿主是不是「服务端 npm 托管」形态 —— 只有它才应该显示 DSH 更新卡。
+ * 返回 { ok, reason, platform, desktop, argv1, installDir }，reason 是给日志/面板
+ * 用的中文原因，ok=false 时调用方应当完全不注册路由。
+ *
+ * 判定顺序（任一命中就不挂载）：
+ *   1. 进程是 Electron（桌面版：进程跑在 electron 二进制里，asar 里的树既
+ *      不该被插件改写，也确实没有可执行的 lib/bin.js）；
+ *   2. profile 是 desktop（DSH_PROFILE=desktop；桌面端开发模式）；
+ *   3. 平台不在 linux/darwin；
+ *   4. 宿主自报的安装目录（DSH_INSTALL_DIR / DSH_INSTALL_ROOT）与 argv[1]
+ *      实际运行树不一致 —— 说明运行的不是本机这份 npm 安装（源码 / 只读镜像）；
+ *   5. 最终 locatable 的安装树不存在。
+ * 默认放行（形态判定失败不误伤 Linux 服务端），失败原因写进日志。
+ */
+export function hostEnv() {
+  const platform = process.platform;
+  const profile = process.env.DSH_PROFILE ?? '';
+  const desktop = Boolean(process.versions.electron) || profile === 'desktop';
+  const argv1 = process.argv[1] ?? null;
+  const installDir = process.env.DSH_INSTALL_DIR ?? process.env.DSH_INSTALL_ROOT ?? null;
+  const base = { platform, desktop, argv1, installDir, profile };
+  if (desktop) return { ...base, ok: false, reason: '当前是桌面端宿主，DSH 更新由桌面端自己负责' };
+  if (!NPM_PLATFORMS.has(platform)) {
+    return { ...base, ok: false, reason: `当前平台 ${platform} 的安装树不是可换树的 npm 目录（Windows 桌面端由其自身更新器处理）` };
+  }
+  // 宿主明确告诉我们在别的目录跑（源码检出 / 只读镜像），本机这份 tree 改了也没意义。
+  if (installDir && argv1) {
+    let realArgv = argv1; let realDir = installDir;
+    try { realArgv = realpathSync(argv1); } catch { /* 用原值比对 */ }
+    try { realDir = realpathSync(installDir); } catch { /* 用原值比对 */ }
+    const argvRoot = treeRootOf(realArgv);
+    // installDir 可能是 apps/cli 这类子目录，argvRoot 取的是上溯找到的包根。
+    if (argvRoot !== null && !isInside(realDir, argvRoot) && !isInside(argvRoot, realDir)) {
+      return { ...base, ok: false, reason: `运行中的 DSH 不是本机 npm 安装树（argv=${realArgv}，安装目录=${realDir}）` };
+    }
+  }
+  return { ...base, ok: true, reason: 'npm 托管的服务端宿主，可在此面板更新' };
+}
+
+/** 从 argv[1] 上溯到包含 node_modules/@deepseek-ai/dsh 的那棵树。 */
+function treeRootOf(absolutePath) {
+  let dir = dirname(absolutePath);
+  for (let i = 0; i < 8; i += 1) {
+    if (basename(dir) === 'node_modules') return dirname(dir);
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
 /* ---------------------------------------------------------------- 基础探测 */
 
 /**
- * 运行中宿主的安装目录与版本：argv[1] 实际运行树优先 → env 提示 → /opt/dsh。
- * env（DSH_INSTALL_ROOT/DSH_ROOT）与 argv[1] 所在树不一致时，以 argv[1] 实际
- * 运行树为准；候选按 realpath 比对去重（符号链接安全）。
+ * 运行中宿主的安装目录与版本：argv[1] 实际运行树优先 → env 提示。
+ * 不再自带 `/opt/dsh` 之类的平台专属兜底：那是 Linux 部署约定，在别的机器
+ * 上不存在，硬编码只会让「找不到安装」变成「找错安装」。候选按 realpath
+ * 比对去重（符号链接安全）。
  */
 export function installInfo() {
   const candidates = [];
@@ -46,17 +123,11 @@ export function installInfo() {
   if (argv1) {
     let argvReal;
     try { argvReal = realpathSync(argv1); } catch { argvReal = resolve(argv1); }
-    let dir = dirname(argvReal);
-    for (let i = 0; i < 8; i += 1) {
-      if (basename(dir) === 'node_modules') { candidates.push(dirname(dir)); break; }
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
+    const root = treeRootOf(argvReal);
+    if (root !== null) candidates.push(root);
   }
-  const hinted = process.env.DSH_INSTALL_ROOT ?? process.env.DSH_ROOT;
+  const hinted = process.env.DSH_INSTALL_DIR ?? process.env.DSH_INSTALL_ROOT ?? process.env.DSH_ROOT;
   if (hinted) candidates.push(hinted);
-  candidates.push('/opt/dsh');
   const seen = new Set();
   for (const root of candidates) {
     let key;
@@ -65,12 +136,18 @@ export function installInfo() {
     seen.add(key);
     try {
       const p = JSON.parse(readFileSync(join(root, 'node_modules', PKG, 'package.json'), 'utf8'));
-      if (p.name === PKG && typeof p.version === 'string') {
-        return { root, version: p.version, bin: join(root, 'node_modules', PKG, 'lib', 'bin.js') };
-      }
+      if (p.name !== PKG || typeof p.version !== 'string') continue;
+      const bin = join(root, 'node_modules', PKG, 'lib', 'bin.js');
+      if (!existsSync(bin)) continue;
+      return { root, version: p.version, bin };
     } catch { /* 下一个候选 */ }
   }
   return null;
+}
+
+/** 这台机器上的 npm 可执行文件（Windows 是 npm.cmd，必须显式带上扩展名）。 */
+function npmCommand() {
+  return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
 /** semver：先从 profile 的 node_modules 找，再从宿主安装树找；都没有返回 null。 */
@@ -97,7 +174,9 @@ function semverOf(ctx) {
  */
 function run(cmd, args, { cwd, timeoutMs = 120_000 } = {}) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(cmd, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Windows 上 npm 是 npm.cmd，必须 shell 才能启动；参数都是我们自己的常量，不拼接用户输入。
+    const shell = cmd.endsWith('.cmd');
+    const child = spawn(cmd, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], shell, windowsHide: true });
     let out = ''; let err = ''; let settled = false;
     const cap = (s) => (s.length > 200_000 ? s.slice(-200_000) : s);
     let killTimer = null; let forceTimer = null;
@@ -154,7 +233,7 @@ function mustOk(result, label) {
 /** npm view dist-tags + time（60s 缓存，force 绕过）。 */
 async function registryInfo(ctx, force = false) {
   if (!force && regCache && Date.now() - regCache.at < 60_000) return regCache.data;
-  const result = await run('npm', ['view', PKG, 'dist-tags', 'time', '--json'], {
+  const result = await run(npmCommand(), ['view', PKG, 'dist-tags', 'time', '--json'], {
     cwd: profileDirOf(ctx), timeoutMs: 60_000,
   });
   mustOk(result, '查询 npm registry');
@@ -177,7 +256,7 @@ async function releaseNotes(version) {
     const cn = text.indexOf('id="cn-');
     const en = text.indexOf('id="en-');
     if (cn !== -1) {
-      // 从标记所在的开标签起切，避免把 `id="cn-…">` 的尾巴留在正文里。
+      // 从标记所在开标签起切，避免把 `id="cn-…">` 的尾巴留在正文里。
       const start = text.lastIndexOf('<', cn);
       const end = en > cn ? text.lastIndexOf('<', en) : text.length;
       text = text.slice(start === -1 ? cn : start, end === -1 ? text.length : end);
@@ -290,7 +369,7 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
     let info;
     await step('定位当前安装', () => {
       info = installInfo();
-      if (!info) throw new Error('无法定位 DSH 安装目录（argv/env 都找不到 @deepseek-ai/dsh）');
+      if (!info) throw new Error('无法定位 DSH 安装目录（argv/env 里都找不到可运行的 @deepseek-ai/dsh）');
       return `v${info.version} @ ${info.root}`;
     });
     const nextRoot = `${info.root}-next`;
@@ -299,7 +378,7 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
     }
 
     await step('校验目标版本存在', async () => {
-      const r = await run('npm', ['view', `${PKG}@${target}`, 'version'], { cwd: profileDirOf(ctx), timeoutMs: 60_000 });
+      const r = await run(npmCommand(), ['view', `${PKG}@${target}`, 'version'], { cwd: profileDirOf(ctx), timeoutMs: 60_000 });
       mustOk(r, '查询目标版本');
       const got = r.stdout.trim().split('\n').pop().trim();
       if (got !== target) throw new Error(`registry 返回 ${got}，与目标 ${target} 不符`);
@@ -325,13 +404,13 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
     });
 
     await step(`安装 ${PKG}@${target}（可能几分钟）`, async () => {
-      const r = await run('npm', ['install', '--prefix', nextRoot, `${PKG}@${target}`], { timeoutMs: 15 * 60_000 });
+      const r = await run(npmCommand(), ['install', '--prefix', nextRoot, `${PKG}@${target}`], { timeoutMs: 15 * 60_000 });
       mustOk(r, 'npm install');
       return r.stdout.trim().slice(-600);
     });
 
     await step('批准 install scripts 并重建原生依赖', async () => {
-      const ls = mustOk(await run('npm', ['install-scripts', 'ls', '--json'], { cwd: nextRoot, timeoutMs: 60_000 }), '列出 install scripts');
+      const ls = mustOk(await run(npmCommand(), ['install-scripts', 'ls', '--json'], { cwd: nextRoot, timeoutMs: 60_000 }), '列出 install scripts');
       let parsed;
       try { parsed = JSON.parse(ls.stdout); } catch {
         throw new Error(`install-scripts ls --json 无法解析：${ls.stdout.trim().slice(-600)}`);
@@ -345,8 +424,8 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
         .map((e) => e.name)
         .filter((name) => typeof name === 'string' && name !== ''))];
       if (names.length > 0) {
-        mustOk(await run('npm', ['install-scripts', 'approve', ...names], { cwd: nextRoot, timeoutMs: 60_000 }), '批准 install scripts');
-        mustOk(await run('npm', ['rebuild'], { cwd: nextRoot, timeoutMs: 10 * 60_000 }), 'npm rebuild');
+        mustOk(await run(npmCommand(), ['install-scripts', 'approve', ...names], { cwd: nextRoot, timeoutMs: 60_000 }), '批准 install scripts');
+        mustOk(await run(npmCommand(), ['rebuild'], { cwd: nextRoot, timeoutMs: 10 * 60_000 }), 'npm rebuild');
       }
       return `pending install scripts ${names.length} 个${names.length > 0 ? `：${names.join('、')}` : ''}`;
     });
@@ -390,7 +469,7 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
           `旧树备份 bak=${bak}；恢复旧树${restored ? '成功' : `失败（${restoreMsg}）`}；` +
           (restored
             ? `当前安装位 ${info.root} 已恢复为旧树，新树留在 ${nextRoot} 供排查`
-            : `当前安装位 ${info.root} 空缺，旧树在 ${bak}、新树在 ${nextRoot}，需人工回滚：mv ${bak} ${info.root}`),
+            : `当前安装位 ${info.root} 空缺，旧树在 ${bak}、新树在 ${nextRoot}，需人工回滚：把 ${bak} 移回 ${info.root}`),
         );
       }
       return `旧树 → ${bak}`;
@@ -430,14 +509,23 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
 
 /**
  * 在 Web 宿主上挂载 DSH 更新路由（与模型目录路由同一准入、同一注册方式）。
+ * 只在 hostEnv() 判定为「服务端 npm 托管」时注册；其余平台整组路由不存在，
+ * 面板也就不会渲染这张卡。
  *
  * @param {object} ctx 宿主上下文
  * @param {object} scope webServer 注入作用域
  * @param {object} server webServer 服务
  * @param {(method: string, handler: Function) => Function} wrap 准入包装器
  * @param {() => number} port 宿主端口
+ * @param {{ok: boolean, reason: string}} [env] 宿主环境判定（默认当场算）
  */
-export function mountSelfUpdate(ctx, scope, server, wrap, port) {
+export function mountSelfUpdate(ctx, scope, server, wrap, port, env = hostEnv()) {
+  if (!env.ok) {
+    const log = ctx?.logger?.('dsh-qwen-catalog-sync') ?? ctx?.logger?.('dsh-qwen-catalog');
+    try { log?.('info')?.('DSH 更新卡不挂载：%s', env.reason); } catch { /* 日志不可用不影响启动 */ }
+    return;
+  }
+  const profileName = () => basename(profileDirOf(ctx));
   const routes = [
     {
       kind: 'exact',
@@ -470,6 +558,10 @@ export function mountSelfUpdate(ctx, scope, server, wrap, port) {
           .map(([version, publishedAt]) => ({ version, publishedAt }));
         return {
           ok: true,
+          // supported=false 时客户端只显示卡片不显示操作按钮（例如定位不到安装树）。
+          supported: info !== null,
+          platform: process.platform,
+          profile: profileName(),
           current: { version: current, root: info?.root ?? null },
           latest, distTags: reg?.['dist-tags'] ?? null, recent,
           notes, compat, updateAvailable, registryError,

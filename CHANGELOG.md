@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+**按宿主类型裁剪维护面板：DSH 更新与宿主重启只在能用的宿主上出现，换机器不用再装一堆插件。**
+
+- 「DSH 更新」卡增加宿主判定 `hostEnv()`：桌面端（Electron / `DSH_PROFILE=desktop`）、Windows 等非 Linux/macOS 平台、以及运行的不是本机 npm 安装树（源码检出 / 只读镜像）时，**整组 `/update/*` 路由不注册、卡片不渲染**。这些宿主用自带的更新方式升级，插件不去动它们的安装树。
+- `installInfo()` 去掉写死的 `/opt/dsh` 兜底，新增 `DSH_INSTALL_DIR`/`DSH_INSTALL_ROOT` 提示与 `lib/bin.js` 存在性校验；argv 树与宿主自报安装目录不一致时判定为「非本机 npm 托管」。
+- Windows 兼容：`npm.cmd` 走 shell 启动、`windowsHide`，避免 spawn 找不到 npm。
+- 新增 `GET /dsh-qwen-catalog/platform` 能力探测；维护面板只请求一次，按结果决定画哪几张卡。**「宿主重启」卡也改为能力驱动**：懒加载 `dsh-restart-planner` 失败时整卡不出现（不再点了才报错），因此装这一插件即可，不必再额外装 restart-planner；有该插件时升级流水线最后一步自动安排重启，没有就降级为手动重启提示。
+- 模型目录卡在所有宿主上照常可用。
+
 ## 0.5.2
 
 **修复 DSH 0.3 升级后维护页两张卡都报「需要先登录 DSH / not admitted」，并恢复「宿主重启」卡。**

@@ -69,5 +69,9 @@ config:
 - 只写「探测得到的字段」，探不到的留空走默认值，不猜容量；`contextWindow` / `maxTokens` 如需固定，请在写回后手工补。
 - 密钥走 `ctx.credentials.resolve(apiKeyEnv)`（管理凭据 > 环境变量），不落盘、不打印；宿主进程环境里的旧 key 失效时也能用，因为凭据里的才是权威值。
 - 端点全部 `max_tokens=1`，一次同步的成本约等于几十个 token。
-- **不重启宿主**：0.4.0 起不再依赖 `dsh-restart-planner`。旧版（≤0.3.x）的面板曾挂一个「宿主重启」卡，
-  在没装该包的 profile 里会报 `Cannot find module 'dsh-restart-planner/core'`；需要重启时请用宿主的 `self_restart`。
+- **不擅自重启宿主**：模型目录同步永远热生效。只有「DSH 更新」卡换树后会自动安排一次重启，
+  或用户在「宿主重启」卡里两次确认后排程；两者都经**可选**懒加载的 `dsh-restart-planner`，
+  没装时整张「宿主重启」卡不出现（0.6.0 起改为能力驱动，不再是点了才报 `Cannot find module`），
+  升级流水线最后一步也降级为「请手动重启」提示。需要重启时也可以用宿主的 `self_restart`。
+- **按宿主裁剪**（0.6.0）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
+  下整组 `/update/*` 路由不注册。换成其他机器时只需装这一个插件，不必再补装 restart-planner。

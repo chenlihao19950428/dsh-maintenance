@@ -238,8 +238,17 @@ window.__ModuleLoader__.load({
     }
 
     /** 「DSH 更新」卡：查新版本 → 看更新内容与兼容预检 → 确认后一键升级。 */
+    /**
+     * DSH 更新卡只在「服务端 npm 托管」的宿主上渲染：读到 /update/status 之前
+     * 什么都不画（避免非 Web 宿主闪一下空卡）；宿主判定不支持（桌面端 / Windows
+     * 等）时整卡消失，界面只剩模型目录卡，不用额外装插件。
+     */
     function UpdateCard() {
+      const env = React.useContext(ClientEnv);
       const [status, setStatus] = React.useState(null);
+      const [unsupported, setUnsupported] = React.useState(false);
+      /** null=还没探测完；true=RESTART_ROUTE 有这条路由。 */
+      const [restartRoute, setRestartRoute] = React.useState(null);
       const [job, setJob] = React.useState(null);
       const [busy, setBusy] = React.useState('');
       const [error, setError] = React.useState('');
@@ -255,6 +264,9 @@ window.__ModuleLoader__.load({
         setBusy('check');
         setError('');
         try {
+          // 能力探测由 Panel 统一做并 resolve 后才渲染本卡；这里不再重复请求。
+          setUnsupported(env !== false && env.dshUpdate !== true);
+          if (env !== false) setRestartRoute(env.restartRoute === true);
           const value = await call(`/update/status${force ? '?force=1' : ''}`);
           if (!mountedRef.current) return;
           if (value.ok === false) {
@@ -272,7 +284,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (mountedRef.current) setBusy('');
         }
-      }, []);
+      }, [env]);
 
       const stopPolling = React.useCallback(() => {
         if (pollRef.current !== null) { clearInterval(pollRef.current); pollRef.current = null; }
@@ -391,6 +403,13 @@ window.__ModuleLoader__.load({
           : null,
       );
 
+      if (unsupported) {
+        // MaintenanceCards 已经按 env.dshUpdate 决定画不画这张卡，走到这里说明能力探测
+        // 结果与渲染不一致（宿主中途换了形态），保险起见直接不画。
+        return null;
+      }
+      // 首次探测完成前不画占位卡：非 Web 宿主上它永远不会出现。
+      if (status === null && busy === 'check' && error === '') return null;
       return h(
         Card,
         {
@@ -409,7 +428,9 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'mcs-meta mcs-err' }, error),
                   h('button', { className: 'mcs-btn', disabled: busy !== '', onClick: () => void loadStatus(true) }, '重试'))
               : h('p', { className: 'mcs-meta' }, busy === 'check' ? '正在查询 npm registry…' : '读取中…'))
-          : h(
+          : status.supported === false
+            ? h('p', { className: 'mcs-meta mcs-warn' }, '这个宿主没有可换的 npm 安装树（例如桌面端或只读镜像），请用宿主自带的更新方式。')
+            : h(
               'div',
               null,
               h('p', { className: 'mcs-meta mcs-ver' },
@@ -616,15 +637,47 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 宿主能力探测结果，给几张卡共用，避免每张卡各打一次 /platform。 */
+    const ClientEnv = React.createContext(undefined);
+
+    /** 依赖宿主能力的两张卡：DSH 更新、宿主重启。 */
+    function MaintenanceCards() {
+      const env = React.useContext(ClientEnv);
+      const restartOn = env !== false && env.restartRoute === true;
+      const updateOn = env !== false && env.dshUpdate === true;
+      return h(
+        React.Fragment,
+        null,
+        updateOn ? h(UpdateCard, null) : null,
+        restartOn ? h(RestartCard, null) : null,
+      );
+    }
+
+    /**
+     * 维护面板：卡片按宿主能力出现 —— DSH 更新只在服务端 npm 托管宿主、
+     * 宿主重启只在 restart-planner 可用时出现，模型目录卡处处都有。
+     */
     function Panel() {
+      const [env, setEnv] = React.useState(undefined);
+      React.useEffect(() => {
+        let alive = true;
+        call('/platform')
+          .then((value) => { if (alive) setEnv(value?.ok === true ? value : false); })
+          .catch(() => { if (alive) setEnv(false); });
+        return () => { alive = false; };
+      }, []);
+      const restartOn = env !== undefined && env !== false && env.restartRoute === true;
+      // 宿主重启卡：restart-planner 在部分平台可用、部分不可用，只有确认可用才画。
+      const head = env !== undefined && env !== false && env.dshUpdate === false && !restartOn
+        ? '这里只保留 Qwen Token Plan 模型目录维护；DSH 更新与宿主重启走宿主自带的方式。'
+        : 'DSH 本体更新、宿主重启与 Qwen Token Plan 模型目录维护。点一下就好，不用再找 agent 代劳。';
       return h(
         'div',
         { className: 'mcs-root' },
         h('style', null, css),
         h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '维护')),
-        h('p', { className: 'mcs-sub' }, 'DSH 本体更新、宿主重启与 Qwen Token Plan 模型目录维护。点一下就好，不用再找 agent 代劳。'),
-        h(UpdateCard, null),
-        h(RestartCard, null),
+        h('p', { className: 'mcs-sub' }, head),
+        env === undefined ? null : h(ClientEnv.Provider, { value: env }, h(MaintenanceCards)),
         h(CatalogCard, null),
       );
     }
@@ -639,6 +692,7 @@ window.__ModuleLoader__.load({
         const offNav = ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
             { name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => '维护' },
+            // 侧栏图标要给槽位一个稳定的 id，否则插件管理页里会出现「未知插件」占位。
             MaintenanceIcon,
           ),
         );

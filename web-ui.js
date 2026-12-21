@@ -24,7 +24,7 @@ import {
   restartPlanner,
   plannerOptions,
 } from './shared.js';
-import { mountSelfUpdate } from './self-update.js';
+import { mountSelfUpdate, hostEnv } from './self-update.js';
 
 /** 本地已登记的模型 id（只读，给面板显示"本地 N 个"）。 */
 function localModels(ctx, settingsNs, provider) {
@@ -77,7 +77,36 @@ export function mountWebUi(ctx, runSync, targets) {
       }
     };
 
+    // 宿主能力判定只算一次：它决定这张面板里有几张卡（DSH 更新 / 宿主重启）。
+    const env = hostEnv();
+    // 宿主重启能力：懒加载 restart-planner 判一次，没装就整张卡不出现（别让人点了才报错）。
+    // 懒解析放在首次调用 /platform 时做，失败缓存成 false，不影响面板其余部分。
+    let restartCapable = null;
+    const canRestart = async () => {
+      if (restartCapable === null) {
+        try { await restartPlanner(ctx); restartCapable = true; } catch { restartCapable = false; }
+      }
+      return restartCapable;
+    };
+
     const routes = [
+      {
+        // 能力探测：客户端先问这里，再决定画哪些卡。所有平台都有这条，
+        // 于是非 Web 宿主上「维护」面板只剩模型目录，不会出现点了才报错的卡。
+        kind: 'exact',
+        path: `${PREFIX}/platform`,
+        handler: wrap('GET', async () => ({
+          ok: true,
+          platform: process.platform,
+          profile: process.env.DSH_PROFILE ?? null,
+          desktop: env.desktop,
+          // DSH 本体更新只在「服务端 npm 托管」宿主上可用（桌面端自带更新器）。
+          dshUpdate: env.ok,
+          dshUpdateReason: env.ok ? null : env.reason,
+          // 宿主重启依赖 restart-planner 的能力，装在任意平台都可能有。
+          restartRoute: await canRestart(),
+        })),
+      },
       {
         kind: 'exact',
         path: `${PREFIX}/status`,
@@ -163,7 +192,7 @@ export function mountWebUi(ctx, runSync, targets) {
       else server.register(route);
     }
 
-    // 「DSH 更新」卡：同一准入、同一注册方式。
-    mountSelfUpdate(ctx, scope, server, wrap, port);
+    // 「DSH 更新」卡：同一准入、同一注册方式；非服务端 npm 宿主上整组路由不注册。
+    mountSelfUpdate(ctx, scope, server, wrap, port, env);
   });
 }
