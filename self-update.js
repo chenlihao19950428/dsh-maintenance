@@ -14,7 +14,7 @@
  *     desktop）——它有自己的内置更新器，插件不该去动它的 app.asar；
  *   - 非 Linux/macOS 平台（win32 的安装树是 .cmd 启动器，没有 lib/bin.js，
  *     rename 换树也会被占用文件挡住）；
- *   - 宿主自带安装信息（DSH_INSTALL_DIR/DSH_INSTALL_ROOT）不在本机文件系统
+ *   - 宿主自报安装锚点（DSH_INSTALL_DIR）不在本机文件系统
  *     上（例如源码检出、只读镜像、容器里的 dist）。
  * 因此用户在别的机器上装这一个插件即可，不需要再装 restart-planner 之类的
  * 外部插件：升级后的重启由这里自己安排（懒加载 restart-planner，没装就降级成
@@ -67,8 +67,8 @@ function isInside(path, root) {
  *      不该被插件改写，也确实没有可执行的 lib/bin.js）；
  *   2. profile 是 desktop（DSH_PROFILE=desktop；桌面端开发模式）；
  *   3. 平台不在 linux/darwin；
- *   4. 宿主自报的安装目录（DSH_INSTALL_DIR / DSH_INSTALL_ROOT）与 argv[1]
- *      实际运行树不一致 —— 说明运行的不是本机这份 npm 安装（源码 / 只读镜像）；
+ *   4. 宿主自报的安装锚点与 argv[1] 实际运行树不一致 —— 说明运行的不是本机这份
+ *      npm 安装（源码 / 只读镜像）；
  *   5. 最终 locatable 的安装树不存在。
  * 默认放行（形态判定失败不误伤 Linux 服务端），失败原因写进日志。
  */
@@ -77,21 +77,29 @@ export function hostEnv() {
   const profile = process.env.DSH_PROFILE ?? '';
   const desktop = Boolean(process.versions.electron) || profile === 'desktop';
   const argv1 = process.argv[1] ?? null;
-  const installDir = process.env.DSH_INSTALL_DIR ?? process.env.DSH_INSTALL_ROOT ?? null;
-  const base = { platform, desktop, argv1, installDir, profile };
+  // 只认 DSH_INSTALL_DIR 作为「宿主自报安装锚点」。DSH_INSTALL_DIR 本来就是 DSH 自己
+  // 给 bash 工具注入的变量（shell-env：= dirname(profile.installAnchor)），
+  // 也就是运行中那份 @deepseek-ai/dsh 的 package.json 目录（本机为
+  // /opt/dsh/node_modules/@deepseek-ai/dsh），不是安装根，所以下面的比对必须按
+  // 「锚点是否落在 argv 树里」判断。不再读 DSH_INSTALL_ROOT/DSH_ROOT：
+  // 那两个变量是别的部署习惯，语义不一定一致，误判会整卡消失。
+  const installAnchor = process.env.DSH_INSTALL_DIR ?? null;
+  const base = { platform, desktop, argv1, installAnchor, profile };
   if (desktop) return { ...base, ok: false, reason: '当前是桌面端宿主，DSH 更新由桌面端自己负责' };
   if (!NPM_PLATFORMS.has(platform)) {
     return { ...base, ok: false, reason: `当前平台 ${platform} 的安装树不是可换树的 npm 目录（Windows 桌面端由其自身更新器处理）` };
   }
   // 宿主明确告诉我们在别的目录跑（源码检出 / 只读镜像），本机这份 tree 改了也没意义。
-  if (installDir && argv1) {
-    let realArgv = argv1; let realDir = installDir;
+  if (installAnchor && argv1) {
+    let realArgv = argv1; let realAnchor = installAnchor;
     try { realArgv = realpathSync(argv1); } catch { /* 用原值比对 */ }
-    try { realDir = realpathSync(installDir); } catch { /* 用原值比对 */ }
+    try { realAnchor = realpathSync(installAnchor); } catch { /* 包根可能还没解包，退回它的父目录再比 */ }
+    if (!existsSync(realAnchor)) realAnchor = dirname(resolve(installAnchor));
     const argvRoot = treeRootOf(realArgv);
-    // installDir 可能是 apps/cli 这类子目录，argvRoot 取的是上溯找到的包根。
-    if (argvRoot !== null && !isInside(realDir, argvRoot) && !isInside(argvRoot, realDir)) {
-      return { ...base, ok: false, reason: `运行中的 DSH 不是本机 npm 安装树（argv=${realArgv}，安装目录=${realDir}）` };
+    // 锚点可能是包目录（…/node_modules/@deepseek-ai/dsh）、其父的 node_modules，或
+    // 源码检出的 apps/cli —— 只要落在 argv 树内就算同一份安装。
+    if (argvRoot !== null && !isInside(realAnchor, argvRoot) && !isInside(argvRoot, realAnchor)) {
+      return { ...base, ok: false, reason: `运行中的 DSH 不是本机 npm 安装树（argv=${realArgv}，安装锚点=${realAnchor}）` };
     }
   }
   return { ...base, ok: true, reason: 'npm 托管的服务端宿主，可在此面板更新' };
@@ -126,7 +134,7 @@ export function installInfo() {
     const root = treeRootOf(argvReal);
     if (root !== null) candidates.push(root);
   }
-  const hinted = process.env.DSH_INSTALL_DIR ?? process.env.DSH_INSTALL_ROOT ?? process.env.DSH_ROOT;
+  const hinted = process.env.DSH_INSTALL_DIR ?? null;
   if (hinted) candidates.push(hinted);
   const seen = new Set();
   for (const root of candidates) {
