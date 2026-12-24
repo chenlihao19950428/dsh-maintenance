@@ -90,6 +90,11 @@ window.__ModuleLoader__.load({
       .mcs-steps { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; line-height: 1.9; font-family: var(--font-mono, ui-monospace, monospace); }
       .mcs-step-detail { margin: 2px 0 6px; padding: 6px 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; background: color-mix(in srgb, currentColor 5%, transparent); }
       .mcs-notes { max-height: 320px; overflow: auto; }
+      .mcs-form { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 12px; }
+      .mcs-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 170px; flex: 1 1 170px; }
+      .mcs-field > span { opacity: .65; }
+      .mcs-select { font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; max-width: 100%; }
+      .mcs-select:disabled { opacity: .45; }
     `;
 
     /** 侧边栏图标：齿轮 + 刷新箭头，跟常见"维护"入口贴近。 */
@@ -136,7 +141,7 @@ window.__ModuleLoader__.load({
       return lines;
     }
 
-    function CatalogCard() {
+    function CatalogCard(props) {
       const [status, setStatus] = React.useState(null);
       const [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState('');
@@ -165,7 +170,15 @@ window.__ModuleLoader__.load({
           const value = await call('/sync', { method: 'POST', body: { apply } });
           if (!mountedRef.current) return;
           setResult(value);
-          if (value.ok === true) await loadStatus();
+          if (value.ok === true) {
+            await loadStatus();
+            const changedNow = (value.targets ?? []).some(
+              (row) =>
+                row.applied === true &&
+                (row.added?.length ?? 0) + (row.pruned?.length ?? 0) + (row.renamed?.length ?? 0) > 0,
+            );
+            if (changedNow && typeof props?.onSynced === 'function') props.onSynced();
+          }
         } catch (err) {
           if (mountedRef.current) setError(String(err?.message ?? err));
         } finally {
@@ -175,7 +188,9 @@ window.__ModuleLoader__.load({
 
       const targets = status?.targets ?? [];
       const appliedChanged = (result?.targets ?? []).some(
-        (row) => row.applied === true && (row.added?.length ?? 0) + (row.pruned?.length ?? 0) > 0,
+        (row) =>
+          row.applied === true &&
+          (row.added?.length ?? 0) + (row.pruned?.length ?? 0) + (row.renamed?.length ?? 0) > 0,
       );
       return h(
         Card,
@@ -234,6 +249,239 @@ window.__ModuleLoader__.load({
             )
           : null,
         result !== null ? h('pre', { className: 'mcs-pre' }, syncLines(result).join('\n')) : null,
+      );
+    }
+
+    /** 「默认模型」卡：显式指定新会话的默认 provider / 模型 / 思考强度。 */
+    function DefaultModelCard({ version }) {
+      const [status, setStatus] = React.useState(null);
+      const [provider, setProvider] = React.useState('');
+      const [model, setModel] = React.useState('');
+      const [effort, setEffort] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const [error, setError] = React.useState('');
+      const [message, setMessage] = React.useState('');
+      const mountedRef = React.useRef(true);
+
+      const applyStatus = React.useCallback((value) => {
+        const groups = value?.groups ?? [];
+        const current = value?.current ?? null;
+        const group = groups.find((g) => g.id === current?.provider) ?? groups[0];
+        const modelRow =
+          group?.models?.find((m) => m.id === current?.model) ?? group?.models?.[0];
+        const efforts = modelRow?.reasoning?.efforts ?? [];
+        const wanted =
+          group && current?.provider === group.id && modelRow?.id === current?.model
+            ? current?.reasoningEffort
+            : undefined;
+        const next = wanted ?? modelRow?.reasoning?.defaultEffort ?? efforts[0]?.id ?? '';
+        setProvider(group?.id ?? '');
+        setModel(modelRow?.id ?? '');
+        setEffort(efforts.some((e) => e.id === next) ? next : (efforts[0]?.id ?? ''));
+      }, []);
+
+      const loadStatus = React.useCallback(async () => {
+        setBusy('load');
+        setError('');
+        try {
+          const value = await call('/default');
+          if (!mountedRef.current) return;
+          if (value.ok !== true) {
+            setError(value.error ?? '读取默认模型失败');
+            setStatus(value);
+            return;
+          }
+          setStatus(value);
+          applyStatus(value);
+        } catch (err) {
+          if (mountedRef.current) setError(String(err?.message ?? err));
+        } finally {
+          if (mountedRef.current) setBusy('');
+        }
+      }, [applyStatus]);
+
+      React.useEffect(() => {
+        mountedRef.current = true;
+        void loadStatus();
+        return () => { mountedRef.current = false; };
+      }, [loadStatus, version]);
+
+      const groups = status?.groups ?? [];
+      const failures = status?.failures ?? [];
+      const providerGroup = groups.find((g) => g.id === provider) ?? null;
+      const modelRow = providerGroup?.models?.find((m) => m.id === model) ?? null;
+      const efforts = modelRow?.reasoning?.efforts ?? [];
+
+      const changeProvider = (nextProvider) => {
+        const group = groups.find((g) => g.id === nextProvider);
+        const first = group?.models?.[0];
+        setProvider(nextProvider);
+        setModel(first?.id ?? '');
+        setEffort(first?.reasoning?.defaultEffort ?? first?.reasoning?.efforts?.[0]?.id ?? '');
+        setMessage('');
+      };
+
+      const changeModel = (nextModel) => {
+        const nextRow = providerGroup?.models?.find((m) => m.id === nextModel);
+        setModel(nextModel);
+        setEffort(nextRow?.reasoning?.defaultEffort ?? nextRow?.reasoning?.efforts?.[0]?.id ?? '');
+        setMessage('');
+      };
+
+      const save = async () => {
+        if (provider === '' || model === '') return;
+        setBusy('save');
+        setError('');
+        setMessage('');
+        try {
+          const value = await call('/default/set', {
+            method: 'POST',
+            body: { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) },
+          });
+          if (!mountedRef.current) return;
+          if (value.ok !== true) {
+            setError(value.error ?? '保存失败');
+            return;
+          }
+          setStatus((prev) => (prev ? { ...prev, current: value.selection } : prev));
+          setMessage(
+            `已设为默认：${value.selection.provider} / ${value.selection.model}${
+              value.selection.reasoningEffort ? `（思考强度 ${value.selection.reasoningEffort}）` : ''
+            }。新建会话生效，当前会话不变。`,
+          );
+        } catch (err) {
+          if (mountedRef.current) setError(String(err?.message ?? err));
+        } finally {
+          if (mountedRef.current) setBusy('');
+        }
+      };
+
+      const current = status?.current ?? null;
+      const readable = status !== null && status.ok === true && status.supported !== false;
+      return h(
+        Card,
+        {
+          title: '默认模型',
+          aside: h('span', { className: 'mcs-pill' }, 'agent-default-model'),
+        },
+        h(
+          'p',
+          { className: 'mcs-meta' },
+          '显式指定新会话的默认 provider、模型与思考强度。保存会写回 profile 配置并热生效；当前会话的模型不变，新建会话使用新的默认值。',
+        ),
+        status === null
+          ? h('p', { className: 'mcs-meta' }, busy === 'load' ? '读取中…' : '暂无数据')
+          : null,
+        status !== null && status.ok === false
+          ? h('p', { className: 'mcs-meta mcs-err' }, status.error ?? '读取失败')
+          : null,
+        status !== null && status.ok === true && status.supported === false
+          ? h('p', { className: 'mcs-meta mcs-warn' }, '当前宿主没有 agentDefaultModel 服务，无法设置默认模型。')
+          : null,
+        current
+          ? h(
+              'p',
+              { className: 'mcs-meta' },
+              '当前默认：',
+              h('span', { className: 'mcs-code' }, `${current.provider} / ${current.model}`),
+              current.reasoningEffort ? ` · 思考强度 ${current.reasoningEffort}` : ' · 未设置思考强度',
+            )
+          : status !== null && status.ok === true
+            ? h('p', { className: 'mcs-meta' }, '当前没有默认模型配置。')
+            : null,
+        readable && groups.length === 0
+          ? h('p', { className: 'mcs-meta mcs-warn' }, '没有可用的模型目录：先在上面刷新模型目录。')
+          : null,
+        readable && groups.length > 0
+          ? h(
+              'div',
+              { className: 'mcs-form' },
+              h(
+                'label',
+                { className: 'mcs-field' },
+                h('span', null, '提供方'),
+                h(
+                  'select',
+                  {
+                    className: 'mcs-select',
+                    value: provider,
+                    disabled: busy !== '',
+                    onChange: (event) => changeProvider(event.target.value),
+                  },
+                  groups.map((group) =>
+                    h('option', { key: group.id, value: group.id }, `${group.name}（${group.id}）`),
+                  ),
+                ),
+              ),
+              h(
+                'label',
+                { className: 'mcs-field' },
+                h('span', null, '模型'),
+                h(
+                  'select',
+                  {
+                    className: 'mcs-select',
+                    value: model,
+                    disabled: busy !== '' || !providerGroup,
+                    onChange: (event) => changeModel(event.target.value),
+                  },
+                  (providerGroup?.models ?? []).map((m) =>
+                    h('option', { key: m.id, value: m.id }, `${m.name}（${m.id}）`),
+                  ),
+                ),
+              ),
+              h(
+                'label',
+                { className: 'mcs-field' },
+                h('span', null, '思考强度'),
+                h(
+                  'select',
+                  {
+                    className: 'mcs-select',
+                    value: effort,
+                    disabled: busy !== '' || efforts.length === 0,
+                    onChange: (event) => {
+                      setEffort(event.target.value);
+                      setMessage('');
+                    },
+                  },
+                  efforts.length === 0
+                    ? h('option', { value: '' }, '该模型不支持思考强度')
+                    : efforts.map((e) => h('option', { key: e.id, value: e.id }, `${e.name}（${e.id}）`)),
+                ),
+              ),
+            )
+          : null,
+        readable
+          ? h(
+              'div',
+              { className: 'mcs-row' },
+              h(
+                'button',
+                {
+                  className: 'mcs-btn mcs-btn-primary',
+                  disabled: busy !== '' || provider === '' || model === '',
+                  onClick: () => void save(),
+                },
+                busy === 'save' ? '保存中…' : '设为默认',
+              ),
+              h(
+                'button',
+                { className: 'mcs-btn', disabled: busy !== '', onClick: () => void loadStatus() },
+                busy === 'load' ? '读取中…' : '重新读取',
+              ),
+            )
+          : null,
+        error !== '' ? h('p', { className: 'mcs-meta mcs-err' }, error) : null,
+        message !== '' ? h('p', { className: 'mcs-meta mcs-ok' }, message) : null,
+        failures.length > 0
+          ? h(
+              'div',
+              { className: 'mcs-meta mcs-warn' },
+              h('div', null, '以下 provider 读取失败：'),
+              failures.map((f) => h('div', { key: f.id }, `${f.name ?? f.id}：${f.message}`)),
+            )
+          : null,
       );
     }
 
@@ -659,6 +907,7 @@ window.__ModuleLoader__.load({
      */
     function Panel() {
       const [env, setEnv] = React.useState(undefined);
+      const [catalogVersion, setCatalogVersion] = React.useState(0);
       React.useEffect(() => {
         let alive = true;
         call('/platform')
@@ -669,8 +918,8 @@ window.__ModuleLoader__.load({
       const restartOn = env !== undefined && env !== false && env.restartRoute === true;
       // 宿主重启卡：restart-planner 在部分平台可用、部分不可用，只有确认可用才画。
       const head = env !== undefined && env !== false && env.dshUpdate === false && !restartOn
-        ? '这里只保留 Qwen Token Plan 模型目录维护；DSH 更新与宿主重启走宿主自带的方式。'
-        : 'DSH 本体更新、宿主重启与 Qwen Token Plan 模型目录维护。点一下就好，不用再找 agent 代劳。';
+        ? '这里只保留 Qwen Token Plan 模型目录与默认模型维护；DSH 更新与宿主重启走宿主自带的方式。'
+        : 'DSH 本体更新、宿主重启、模型目录与默认模型维护。点一下就好，不用再找 agent 代劳。';
       return h(
         'div',
         { className: 'mcs-root' },
@@ -678,7 +927,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '维护')),
         h('p', { className: 'mcs-sub' }, head),
         env === undefined ? null : h(ClientEnv.Provider, { value: env }, h(MaintenanceCards)),
-        h(CatalogCard, null),
+        h(CatalogCard, { onSynced: () => setCatalogVersion((n) => n + 1) }),
+        h(DefaultModelCard, { version: catalogVersion }),
       );
     }
 

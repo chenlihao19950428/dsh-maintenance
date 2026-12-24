@@ -14,9 +14,10 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
   - 探活同时判断：chat 可用 / 是否认 `developer` 角色 / 是否支持 `reasoning_effort` / 是否吃图片输入
   - 图片 / 视频 / 音频 / 路由类模型按 id 正则自动跳过，不混进文本选择器
   - 目录里已有的 id 只登记 `{ id }`（其余字段继承目录），目录没有的才写全字段
-- 🖥 **Web 面板**：DSH Web 左栏「维护」→ **模型目录**卡（预览 / 刷新 / 重新读取，处处可用）；服务端 npm 托管的宿主上另有**DSH 更新**卡（检查新版本 / 发布说明 / 兼容预检 / 一键升级），装了 `dsh-restart-planner` 时还有**宿主重启**卡（排程 / 撤销 / 自动重连）
+- 🖥 **Web 面板**：DSH Web 左栏「维护」→ **模型目录**卡（预览 / 刷新 / 重新读取，处处可用）与 **默认模型**卡（显式指定 provider / 模型 / 思考强度，写回 profile 并热生效）；服务端 npm 托管的宿主上另有**DSH 更新**卡（检查新版本 / 发布说明 / 兼容预检 / 一键升级），装了 `dsh-restart-planner` 时还有**宿主重启**卡（排程 / 撤销 / 自动重连）
+- 🎯 **默认模型**（0.7.0 起）：在面板或工具里显式指定新会话的默认 provider / 模型 / 思考强度；只改 `agent-default-model` 那条配置，当前已开的会话不受影响
 - ⬆️ **DSH 本体更新**（0.5.0 起）：查 npm 上的 `@deepseek-ai/dsh` 新版，确认后装新树 → 双校验 → 精确兼容复检 → 换树（旧树保留 `.bak-<旧版本>` 可回滚）→ 自动安排重启
-- 🤖 **Agent 工具**：`sync_model_catalog`（`apply: true` 才写），默认 dry run
+- 🤖 **Agent 工具**：`sync_model_catalog`（`apply: true` 才写），默认 dry run；`set_default_model`（`provider` / `model` / `reasoningEffort`，`dryRun: true` 只预览）
 - 🪶 **没有额外运行时依赖**：panel 走宿主自带的 `webServer` 路由；重启经 `dsh-restart-planner` **可选**懒加载，没装就提示手动重启
 
 ## 它不做什么
@@ -97,6 +98,20 @@ dsh plugin --profile desktop add dsh-qwen-catalog-sync
 | `ignoreIds` | `auto`, `decision-model-preview` | 不登记的路由类 id |
 | `mediaIdPatterns` | 媒体正则 | 命中的 id 按媒体模型跳过 |
 | `autoSyncMinutes` | `0` | 定时自动同步间隔 |
+
+## 默认模型（0.7.0 起）
+
+读当前可选模型目录（`ctx.llm.listProviders/listModels/resolveModelInfo`）里的 provider / 模型 / 思考强度，
+写回 profile 配置里的 `agent-default-model` 条目（走宿主 `agentDefaultModel.saveSelection`，与设置页同一条 `configEditor` 路径，热生效）。
+只改**新会话**的默认模型，当前会话的模型不变；保存前会用 `ctx.llm.resolveCallConfig` 校验 provider/model/思考强度合法。
+
+| 路由 | 作用 |
+| --- | --- |
+| `GET /dsh-qwen-catalog/default` | 当前默认选择 + 可选模型目录（含 reasoning efforts） |
+| `POST /dsh-qwen-catalog/default/set` | `{provider, model, reasoningEffort?}` → 校验并保存默认模型 |
+
+Agent 工具 `set_default_model` 提供同样能力：`provider` / `model` / 可选 `reasoningEffort`，`dryRun: true` 只校验不写。
+模型还没登记时先调 `sync_model_catalog`（`apply: true`）刷新目录。
 
 ## DSH 更新卡（0.5.0 起）
 

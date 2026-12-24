@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 
 import { mountWebUi } from './web-ui.js';
+import { resolveDefaultSelection, saveDefaultSelection, defaultModelReport } from './default-model.js';
 
 export const name = 'dsh-qwen-catalog-sync';
 
@@ -602,6 +603,70 @@ export function apply(ctx, config) {
               provider: typeof args?.provider === 'string' && args.provider.trim() ? args.provider.trim() : undefined,
             });
             return value;
+          },
+        }),
+      ),
+    );
+
+    disposers.push(
+      ctx.tools.register(
+        defineTool({
+          name: 'set_default_model',
+          description: [
+            '显式设置 DSH 的全局默认模型（agent-default-model）：provider + model + 可选思考强度 reasoningEffort。',
+            '只改「新会话」的默认值，当前会话模型不变；写入走宿主 agentDefaultModel.saveSelection，写回 profile 配置并热生效，不用重启。',
+            'provider/model 必须已在当前可选模型目录里；如果模型还没登记，先调 sync_model_catalog（apply: true）刷新目录。',
+            'dryRun: true 只校验并预览，不写入；默认直接保存。',
+          ].join('\n'),
+          timeoutMs: 30000,
+          parameters: {
+            provider: { type: 'string', required: true, description: 'provider id，例如 qwen-token-plan-cn' },
+            model: { type: 'string', required: true, description: '模型 id，例如 qwen4-max' },
+            reasoningEffort: {
+              type: 'string',
+              description: '思考强度 id（如 low/medium/high/xhigh）；省略或空串 = 使用该模型当前默认思考强度（保存时固定写入）',
+            },
+            dryRun: { type: 'boolean', description: 'true = 只校验并返回将要写入的选择，不修改配置' },
+          },
+          output: {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                ok: { type: 'boolean', required: true },
+                dryRun: { type: 'boolean', required: true },
+                selection: { type: 'object', additionalProperties: true },
+                previous: { type: 'object', additionalProperties: true },
+                error: { type: 'string' },
+              },
+            },
+            render: (_args, value) => [{ type: 'text', text: defaultModelReport(value) }],
+          },
+          async execute(args) {
+            try {
+              if (args?.dryRun === true) {
+                const { selection, previous } = await resolveDefaultSelection(ctx, args);
+                return {
+                  ok: true,
+                  dryRun: true,
+                  selection,
+                  ...(previous === null ? {} : { previous }),
+                };
+              }
+              const result = await saveDefaultSelection(ctx, args);
+              return {
+                ok: true,
+                dryRun: false,
+                selection: result.selection,
+                ...(result.previous === null ? {} : { previous: result.previous }),
+              };
+            } catch (error) {
+              return {
+                ok: false,
+                dryRun: args?.dryRun === true,
+                error: error instanceof Error ? error.message : String(error),
+              };
+            }
           },
         }),
       ),

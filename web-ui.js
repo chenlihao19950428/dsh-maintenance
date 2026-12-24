@@ -25,6 +25,7 @@ import {
   plannerOptions,
 } from './shared.js';
 import { mountSelfUpdate, hostEnv } from './self-update.js';
+import { mountDefaultModel } from './default-model.js';
 
 /** 本地已登记的模型 id（只读，给面板显示"本地 N 个"）。 */
 function localModels(ctx, settingsNs, provider) {
@@ -194,5 +195,7 @@ export function mountWebUi(ctx, runSync, targets) {
 
     // 「DSH 更新」卡：同一准入、同一注册方式；非服务端 npm 宿主上整组路由不注册。
     mountSelfUpdate(ctx, scope, server, wrap, port, env);
+    // 「默认模型」卡：读可选模型目录 + 显式设置默认 provider/model/思考强度。
+    mountDefaultModel(ctx, scope, server, wrap);
   });
 }

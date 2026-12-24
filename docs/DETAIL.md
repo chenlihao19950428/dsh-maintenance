@@ -18,9 +18,23 @@
 
 默认是 dry run；`prune: true` 才会删掉上游已下架、本地还留着的模型。
 
+### 默认模型（0.7.0 起）
+
+`set_default_model` 工具与面板里的「默认模型」卡，显式指定 DSH 的全局默认模型选择：
+`provider` + `model` + 可选 `reasoningEffort`（思考强度）。
+
+1. 用 `ctx.llm.listProviders()` / `listModels()` / `resolveModelInfo()` 读当前可选模型目录和每个模型支持的思考强度；
+2. 保存前用 `ctx.llm.isModelInCatalog()` 与 `ctx.llm.resolveCallConfig()` 校验 provider/model/思考强度合法；
+3. 写入走宿主 `agentDefaultModel.saveSelection()`，即 `@deepseek-ai/dsh-agent-default-model` 的
+   `configEditor.edit`，写回 profile 配置里的 `agent-default-model` 条目，热生效；
+4. 只改**新会话**的默认模型，当前会话的模型不变；写入后会读回当前值核对确实生效。
+
+工具参数：`provider`（必填）、`model`（必填）、`reasoningEffort`（可选，省略或空串 = 使用该模型当前默认思考强度；保存时会把解析后的值固定写入 profile）、
+`dryRun`（`true` 只校验并预览）。模型还没在目录里时先调 `sync_model_catalog`（`apply: true`）。
+
 ## Web 面板
 
-不用找 agent：DSH Web 左侧栏会多一个「模型目录」入口（`main` 面板 + `sidebar.panellist` 行），里面一张卡：
+不用找 agent：DSH Web 左侧栏会多一个维护入口（`main` 面板 + `sidebar.panellist` 行），含多张卡（模型目录、默认模型、DSH 更新、宿主重启）：
 
 - 显示每个 target 本地已登记多少个模型（可展开看 id）；
 - 「检查是否有新模型」（dry run）和「刷新模型目录」（写回配置，热生效）两个按钮；
@@ -32,6 +46,8 @@
 | --- | --- | --- |
 | GET | `/dsh-qwen-catalog/status` | 宿主 pid/uptime + 各 target 的本地模型 id |
 | POST | `/dsh-qwen-catalog/sync` | `{apply, prune, provider}` → 跑一次同步，返回与工具相同的报告 |
+| GET | `/dsh-qwen-catalog/default` | 当前默认选择 + 可选模型目录（含 reasoning efforts） |
+| POST | `/dsh-qwen-catalog/default/set` | `{provider, model, reasoningEffort?}` → 校验并保存默认模型 |
 
 面板用 `currentColor` + `color-mix()` 着色，自动跟随深浅色主题，没有额外主题变量依赖。
 

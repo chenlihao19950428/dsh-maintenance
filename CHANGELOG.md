@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+**新增「默认模型」维护：显式指定全局默认 provider / 模型 / 思考强度。**
+
+- Web 维护面板新增「默认模型」卡（`agent-default-model`）：列出当前可选 provider / 模型及每个模型支持的思考强度，保存后写回 profile 配置并热生效；只影响新会话默认值，当前会话模型不变。
+- 新增 Agent 工具 `set_default_model`：`provider` / `model` / 可选 `reasoningEffort`，`dryRun: true` 只校验不写；模型不在目录时先 `sync_model_catalog`（`apply: true`）。
+- 新增宿主路由 `GET /dsh-qwen-catalog/default`、`POST /dsh-qwen-catalog/default/set`；保存走宿主 `agentDefaultModel.saveSelection`，保存前用 `ctx.llm.isModelInCatalog` / `resolveCallConfig` 校验，保存后读回核对。
+- 模型目录刷新成功后，默认模型卡自动重新读取目录（新加的模型立即出现在下拉里）。
+
 ## 0.6.1
 
 **修复 0.6.0 在 DSH bash 工具里会把 DSH 更新卡误判为不可用。**

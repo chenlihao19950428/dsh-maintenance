@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Maintenance (DSH update + model catalog)",
-    "description": "Two cards: (1) DSH update — check @deepseek-ai/dsh for a new release, read its notes and a plugin-compatibility preflight, then upgrade in one click (install a new tree, verify, swap, restart; the old tree is kept for rollback). (2) Model catalog — ask a provider endpoint for its model list and register models the local configuration does not know yet; dry run by default, applying writes the profile configuration live. Non-chat models are skipped by a probe request.",
+    "title": "Maintenance (DSH update + model catalog + default model)",
+    "description": "Maintenance panel: (1) DSH update — check @deepseek-ai/dsh for a new release, read its notes and a plugin-compatibility preflight, then upgrade in one click (install a new tree, verify, swap, restart; the old tree is kept for rollback). (2) Model catalog — ask a provider endpoint for its model list and register models the local configuration does not know yet; dry run by default, applying writes the profile configuration live. Non-chat models are skipped by a probe request. (3) Default model — explicitly set the default provider / model / reasoning effort for new sessions, written to the profile configuration live.",
     "detail": "docs/DETAIL.md"
   }
 }
