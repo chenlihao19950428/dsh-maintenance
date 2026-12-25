@@ -34,7 +34,7 @@
 
 ## Web 面板
 
-不用找 agent：DSH Web 左侧栏会多一个维护入口（`main` 面板 + `sidebar.panellist` 行），含多张卡（模型目录、默认模型、DSH 更新、宿主重启）：
+不用找 agent：DSH Web 左侧栏会多一个维护入口（`main` 面板 + `sidebar.panellist` 行），按 tab 组织：「模型与默认模型」（模型目录卡 + 默认模型卡）、「DSH 更新」、「宿主重启」（后两者按宿主能力出现）。顶部标题与 tab 固定，正文区独立滚动（宿主 `main` 槽位是 `overflow: hidden` 的 flex 容器，面板根需 `height: 100%` 且正文 `overflow-y: auto`）：
 
 - 显示每个 target 本地已登记多少个模型（可展开看 id）；
 - 「检查是否有新模型」（dry run）和「刷新模型目录」（写回配置，热生效）两个按钮；

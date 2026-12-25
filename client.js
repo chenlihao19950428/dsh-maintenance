@@ -58,11 +58,19 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-      .mcs-root { max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; color: inherit; font-family: var(--font-sans, inherit); }
+      .mcs-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: inherit; font-family: var(--font-sans, inherit); }
+      .mcs-top { flex: none; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: color-mix(in srgb, currentColor 1.5%, transparent); }
+      .mcs-inner { width: 100%; max-width: 960px; margin: 0 auto; padding: 22px 28px 0; box-sizing: border-box; }
+      .mcs-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+      .mcs-body .mcs-inner { padding-top: 24px; padding-bottom: 72px; }
       .mcs-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 4px; }
-      .mcs-title { font-size: 20px; font-weight: 650; margin: 0; }
-      .mcs-sub { font-size: 13px; opacity: .6; margin: 0 0 22px; line-height: 1.6; }
-      .mcs-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; background: color-mix(in srgb, currentColor 2%, transparent); }
+      .mcs-title { font-size: 22px; font-weight: 650; margin: 0; }
+      .mcs-sub { font-size: 13px; opacity: .6; margin: 0; line-height: 1.6; }
+      .mcs-tabs { display: flex; gap: 4px; margin-top: 18px; }
+      .mcs-tab { font: inherit; font-size: 13px; line-height: 1; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: inherit; opacity: .6; cursor: pointer; border-radius: 8px 8px 0 0; }
+      .mcs-tab:hover { opacity: .85; background: color-mix(in srgb, currentColor 6%, transparent); }
+      .mcs-tab-active { opacity: 1; font-weight: 600; border-bottom-color: #3b82f6; }
+      .mcs-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 20px 22px; margin-bottom: 18px; background: color-mix(in srgb, currentColor 2%, transparent); }
       .mcs-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
       .mcs-card-title { font-size: 15px; font-weight: 600; margin: 0; }
       .mcs-meta { font-size: 12.5px; opacity: .65; line-height: 1.7; margin: 6px 0 0; }
@@ -95,6 +103,10 @@ window.__ModuleLoader__.load({
       .mcs-field > span { opacity: .65; }
       .mcs-select { font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; max-width: 100%; }
       .mcs-select:disabled { opacity: .45; }
+      @media (max-width: 640px) {
+        .mcs-inner { padding-left: 16px; padding-right: 16px; }
+        .mcs-card { padding: 16px; }
+      }
     `;
 
     /** 侧边栏图标：齿轮 + 刷新箭头，跟常见"维护"入口贴近。 */
@@ -888,26 +900,15 @@ window.__ModuleLoader__.load({
     /** 宿主能力探测结果，给几张卡共用，避免每张卡各打一次 /platform。 */
     const ClientEnv = React.createContext(undefined);
 
-    /** 依赖宿主能力的两张卡：DSH 更新、宿主重启。 */
-    function MaintenanceCards() {
-      const env = React.useContext(ClientEnv);
-      const restartOn = env !== false && env.restartRoute === true;
-      const updateOn = env !== false && env.dshUpdate === true;
-      return h(
-        React.Fragment,
-        null,
-        updateOn ? h(UpdateCard, null) : null,
-        restartOn ? h(RestartCard, null) : null,
-      );
-    }
-
     /**
-     * 维护面板：卡片按宿主能力出现 —— DSH 更新只在服务端 npm 托管宿主、
-     * 宿主重启只在 restart-planner 可用时出现，模型目录卡处处都有。
+     * 维护面板：顶部固定标题与 tab，下方内容区独立滚动 —— 宿主 main 槽位
+     * 是 overflow: hidden 的 flex 容器，面板必须自己撑满高度并交出滚动条。
+     * 更新 / 重启按宿主能力按需出现，模型与默认模型归在一个 tab 里。
      */
     function Panel() {
       const [env, setEnv] = React.useState(undefined);
       const [catalogVersion, setCatalogVersion] = React.useState(0);
+      const [tab, setTab] = React.useState('models');
       React.useEffect(() => {
         let alive = true;
         call('/platform')
@@ -916,19 +917,70 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, []);
       const restartOn = env !== undefined && env !== false && env.restartRoute === true;
-      // 宿主重启卡：restart-planner 在部分平台可用、部分不可用，只有确认可用才画。
+      const updateOn = env !== undefined && env !== false && env.dshUpdate === true;
+      const tabs = [{ id: 'models', label: '模型与默认模型' }];
+      if (updateOn) tabs.push({ id: 'update', label: 'DSH 更新' });
+      if (restartOn) tabs.push({ id: 'restart', label: '宿主重启' });
+      const active = tabs.some((t) => t.id === tab) ? tab : 'models';
       const head = env !== undefined && env !== false && env.dshUpdate === false && !restartOn
         ? '这里只保留 Qwen Token Plan 模型目录与默认模型维护；DSH 更新与宿主重启走宿主自带的方式。'
         : 'DSH 本体更新、宿主重启、模型目录与默认模型维护。点一下就好，不用再找 agent 代劳。';
+      const body = active === 'models'
+        ? h(
+            React.Fragment,
+            null,
+            h(CatalogCard, { onSynced: () => setCatalogVersion((n) => n + 1) }),
+            h(DefaultModelCard, { version: catalogVersion }),
+          )
+        : active === 'update'
+          ? h(UpdateCard, null)
+          : h(RestartCard, null);
       return h(
         'div',
         { className: 'mcs-root' },
         h('style', null, css),
-        h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '维护')),
-        h('p', { className: 'mcs-sub' }, head),
-        env === undefined ? null : h(ClientEnv.Provider, { value: env }, h(MaintenanceCards)),
-        h(CatalogCard, { onSynced: () => setCatalogVersion((n) => n + 1) }),
-        h(DefaultModelCard, { version: catalogVersion }),
+        h(
+          'div',
+          { className: 'mcs-top' },
+          h(
+            'div',
+            { className: 'mcs-inner' },
+            h(
+              'div',
+              { className: 'mcs-head' },
+              h('h1', { className: 'mcs-title' }, '维护'),
+              h('span', { className: 'mcs-pill' }, 'qwen-catalog-sync'),
+            ),
+            h('p', { className: 'mcs-sub' }, head),
+            h(
+              'div',
+              { className: 'mcs-tabs', role: 'tablist' },
+              tabs.map((t) =>
+                h(
+                  'button',
+                  {
+                    key: t.id,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': active === t.id,
+                    className: `mcs-tab${active === t.id ? ' mcs-tab-active' : ''}`,
+                    onClick: () => setTab(t.id),
+                  },
+                  t.label,
+                ),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'mcs-body' },
+          h(
+            'div',
+            { className: 'mcs-inner' },
+            h(ClientEnv.Provider, { value: env }, body),
+          ),
+        ),
       );
     }
 

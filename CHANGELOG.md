@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+**维护面板改版：固定顶部 tab + 内容区独立滚动。**
+
+- 面板从「四张卡一长列」改为「模型与默认模型 / DSH 更新 / 宿主重启」三个 tab（更新、重启按宿主能力出现），默认打开「模型与默认模型」。内容区 `max-width: 960px`，卡片与间距放宽。
+- 修复面板无法滚动：宿主 `main` 槽位是 `overflow: hidden` 的 flex 容器，面板根改为 `height: 100%; min-height: 0; display: flex; flex-direction: column`，标题与 tab 固定，正文 `.mcs-body` 自己 `overflow-y: auto`。
+
 ## 0.7.0
 
 **新增「默认模型」维护：显式指定全局默认 provider / 模型 / 思考强度。**
