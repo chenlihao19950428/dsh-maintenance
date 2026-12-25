@@ -1,4 +1,4 @@
-# dsh-restart-planner - Windows helper
+# dsh-maintenance - Windows restart helper
 #
 # Three actions, one protocol (a JSON payload in, one compressed JSON line out):
 #

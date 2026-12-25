@@ -1,74 +1,83 @@
-# dsh-maintenance — Model catalog refresh
+# dsh-maintenance
 
-让「上游上了新模型、这边选择器里没有」这件事自己解决。
+DSH 维护面板：模型目录刷新、默认模型设置、DSH 本体升级与宿主重启。按宿主能力自动显示可用功能。
 
-> 原名 `dsh-qwen-catalog-sync`；0.8.0 起插件名为 `dsh-maintenance`，覆盖模型目录、默认模型、DSH 更新与宿主重启。
+## 模型目录刷新
 
-## 为什么需要它
+`sync_model_catalog` 工具和面板的「模型目录」卡负责发现 provider 的新模型：
 
-模型的选项来自 pi-ai 的内置目录：对一个内置目录已经描述的 provider，`discoverModels` **直接回目录、不发网络请求**。所以 token plan 那边新上的模型永远不会自动出现，只能手工往 `cordis.patch.yml` 里写一条。
+1. 从 provider 配置读取 `apiKeyEnv`，经 `ctx.credentials.resolve()` 获取密钥，然后请求 `GET {baseURL}/models`。
+2. 将上游清单与 profile 中已配置的 `models` 按 id 比对。
+3. 对未见过的 id 发一次 `max_tokens=1` 的 chat 探活；同时探测 `developer` 角色、`reasoning_effort` 和图片输入支持。图片、视频、音频等媒体模型按 id 正则跳过。
+4. 内置目录认识的 id 只写 `id`，其余字段继承目录；不认识的 id 写入完整字段。
+5. `apply: true` 时通过 `ctx.settings.mutate()` 写回 profile 配置，与设置页共用热更新路径；`apply: false` 只做预览。
 
-## 它做什么
+`prune: true` 会移除上游已下架且本地仍存在的模型；默认只增不减。模型目录写入不会重启宿主。
 
-`sync_model_catalog` 工具：
+## 默认模型设置
 
-1. 用 provider 配置里的 `apiKeyEnv` 读密钥，`GET {baseURL}/models` 拉上游清单；
-2. 跟当前配置的 `models` 逐个 id 比对；
-3. 对每个没见过的 id 发一次 `max_tokens=1` 的对话探活 —— 图片/视频生成模型直接跳过，不会混进选择器；顺带探测 developer 角色、推理、图片输入；
-4. 内置目录认识的 id 只登记 `id`（其余字段继承目录）；目录不认识的写全字段（`name`、`input`、`compat`、`reasoningEfforts`）；
-5. `apply: true` 时通过 `ctx.settings.mutate` 写回 profile 配置，和设置页写配置是同一条路径，**热生效，不用重启**。
+`set_default_model` 工具和「默认模型」卡用于指定新会话的默认选择：
 
-默认是 dry run；`prune: true` 才会删掉上游已下架、本地还留着的模型。
+- 用 `ctx.llm.listProviders()`、`listModels()`、`resolveModelInfo()` 读取可选 provider、模型与思考强度。
+- 保存前用 `ctx.llm.isModelInCatalog()` 和 `resolveCallConfig()` 校验选择合法。
+- 通过宿主 `agentDefaultModel.saveSelection()` 写入 profile 的 `agent-default-model` 配置，热生效。
+- 只影响新会话默认值；保存后读取当前配置核对结果。
 
-### 默认模型（0.7.0 起）
+参数包括 `provider`、`model`、可选 `reasoningEffort`，以及 `dryRun`。模型尚未登记时先刷新模型目录。
 
-`set_default_model` 工具与面板里的「默认模型」卡，显式指定 DSH 的全局默认模型选择：
-`provider` + `model` + 可选 `reasoningEffort`（思考强度）。
+## DSH 本体更新
 
-1. 用 `ctx.llm.listProviders()` / `listModels()` / `resolveModelInfo()` 读当前可选模型目录和每个模型支持的思考强度；
-2. 保存前用 `ctx.llm.isModelInCatalog()` 与 `ctx.llm.resolveCallConfig()` 校验 provider/model/思考强度合法；
-3. 写入走宿主 `agentDefaultModel.saveSelection()`，即 `@deepseek-ai/dsh-agent-default-model` 的
-   `configEditor.edit`，写回 profile 配置里的 `agent-default-model` 条目，热生效；
-4. 只改**新会话**的默认模型，当前会话的模型不变；写入后会读回当前值核对确实生效。
+「DSH 更新」tab 面向 Linux/macOS 上由 npm 托管的 Web 服务端：
 
-工具参数：`provider`（必填）、`model`（必填）、`reasoningEffort`（可选，省略或空串 = 使用该模型当前默认思考强度；保存时会把解析后的值固定写入 profile）、
-`dryRun`（`true` 只校验并预览）。模型还没在目录里时先调 `sync_model_catalog`（`apply: true`）。
+1. 查询 npm 上 `@deepseek-ai/dsh` 的新版本、发布时间及 GitHub 发布说明。
+2. 做插件兼容预检，检查 profile 依赖的 `peerDependencies` 与 `engines.dsh`；不兼容项需要显式确认。
+3. 升级时先安装新树到 `<root>-next`，执行 `install-scripts approve` 和 `rebuild`。
+4. 用 `--version` 与 `--profile <name> --dump-config` 双校验，再按新树的实际卫星包版本复检兼容性。
+5. 将新树替换为运行树，旧树保留为 `<root>.bak-<旧版本>` 用于回滚，然后安排宿主重启。
+
+任一步失败都不会改动当前安装树；同一时间只允许一个升级任务。桌面端、Windows、非本机 npm 安装树不注册更新路由，也不显示更新 tab。
+
+## 宿主重启
+
+Web 服务端提供「宿主重启」tab，内置 Agent 工具 `self_restart`：
+
+- `schedule`：排程重启，等待当前回复完成和会话日志静默后执行。
+- `status`：查看宿主进程、运行时间和待执行排程、上次报告。
+- `cancel`：取消尚未执行的排程。
+- `resume`：手动投递重启后的继续消息。
+
+重启后插件会把「继续」写回原会话，并保存本次排程、历史报告和恢复标记。
 
 ## Web 面板
 
-不用找 agent：DSH Web 左侧栏会多一个维护入口（`main` 面板 + `sidebar.panellist` 行），按 tab 组织：「模型与默认模型」（模型目录卡 + 默认模型卡）、「DSH 更新」、「宿主重启」（后两者按宿主能力出现）。顶部标题与 tab 固定，正文区独立滚动（宿主 `main` 槽位是 `overflow: hidden` 的 flex 容器，面板根需 `height: 100%` 且正文 `overflow-y: auto`）：
+面板入口位于 DSH Web 左侧栏维护入口，内容按宿主能力划分为 tab：
 
-- 显示每个 target 本地已登记多少个模型（可展开看 id）；
-- 「检查是否有新模型」（dry run）和「刷新模型目录」（写回配置，热生效）两个按钮；
-- 结果显示成几行可读的文本；写入成功后会提示「选择器若未更新，重开一次或刷新页面」。
+1. **模型与默认模型**：模型目录卡与默认模型卡。
+2. **DSH 更新**：仅 Linux/macOS npm 托管的 Web 服务端。
+3. **宿主重启**：仅 Web 服务端。
 
-宿主侧路由（`web-ui.js`，仅本机回环可用，走宿主 `connection` 准入闸）：
+面板顶部标题和 tab 固定，正文区域独立滚动。界面以 `currentColor` 与 `color-mix()` 着色，跟随宿主深浅色主题。
 
-**平台差异**：Web 端（Linux/macOS npm 托管服务端）有三个 tab：模型与默认模型、DSH 更新、宿主重启。
-Windows 桌面端只有「模型与默认模型」一个 tab：DSH 更新由桌面端自带更新器负责，重启直接退出程序再重新进入即可。
-能力判定走 `GET /platform`：`dshUpdate` 来自 `hostEnv()`，`restartRoute` 在非桌面端、非 Windows（Web 服务端）时为 `true`，由包内 `lib/restart` 内置实现。
+能力判定使用 `GET /dsh-qwen-catalog/platform`：`dshUpdate` 来自宿主安装环境检查，`restartRoute` 仅在非桌面端、非 Windows 时返回 `true`。
+
+### 路由
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-qwen-catalog/status` | 宿主 pid/uptime + 各 target 的本地模型 id |
-| POST | `/dsh-qwen-catalog/sync` | `{apply, prune, provider}` → 跑一次同步，返回与工具相同的报告 |
-| GET | `/dsh-qwen-catalog/default` | 当前默认选择 + 可选模型目录（含 reasoning efforts） |
-| POST | `/dsh-qwen-catalog/default/set` | `{provider, model, reasoningEffort?}` → 校验并保存默认模型 |
+| GET | `/dsh-qwen-catalog/platform` | 平台与能力探测 |
+| GET | `/dsh-qwen-catalog/status` | 宿主信息与已登记模型 |
+| POST | `/dsh-qwen-catalog/sync` | 检查或刷新模型目录 |
+| GET | `/dsh-qwen-catalog/default` | 当前默认模型和可选模型目录 |
+| POST | `/dsh-qwen-catalog/default/set` | 校验并保存默认模型 |
+| GET | `/dsh-qwen-catalog/update/status` | 查询新版本、发布说明和兼容性 |
+| POST | `/dsh-qwen-catalog/update/run` | 启动 DSH 升级 |
+| GET | `/dsh-qwen-catalog/update/progress` | 读取升级进度 |
+| POST | `/dsh-qwen-catalog/update/restart` | 安排升级后的重启 |
+| GET | `/dsh-qwen-catalog/restart` | 重启状态和报告 |
+| POST | `/dsh-qwen-catalog/restart/schedule` | 排程重启 |
+| POST | `/dsh-qwen-catalog/restart/cancel` | 取消排程 |
 
-面板用 `currentColor` + `color-mix()` 着色，自动跟随深浅色主题，没有额外主题变量依赖。
-
-### 为什么面板会「显示成功但选择器没变」
-
-写配置是热的：`settings/document-updated` 由 `@deepseek-ai/dsh-settings` 的 reconciler 在 raw 变化时
-emit，模型选择器的客户端监听它后调 `catalog.refresh()`。但**已经渲染出来的选择器菜单**是 React 树里的旧快照；
-再叠加上 pi-ai 的 `ModelCatalogDirectory.load()` 在 ready 状态会直接回缓存（只有 `refresh()`/`invalidate()` 才重取），
-所以最稳的验证方式是关掉重开一次选择器，或刷新页面。0.4.0 面板在成功写入后直接提示这一点，避免误判为「没生效」。
-
-## 参数
-
-- `apply`：true 才写配置。
-- `provider`：只刷一个 provider，省略即全部 target。
-- `prune`：true = 同步移除已下架的 id（默认只增不减）。
+路由由宿主 Web 服务统一鉴权，从 DSH Web 页面中访问时使用同源会话。
 
 ## 配置
 
@@ -78,22 +87,21 @@ config:
     - settingsNs: llm-pi-ai
       provider: qwen-token-plan-cn
       apiKeyEnv: QWEN_TOKEN_PLAN_CN_API_KEY
-      baseURL: https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1   # 可省：省略时读 pi-ai 目录里的 baseUrl
-      modelDefaults:        # 内置目录不认识的模型用这套容量（目录认识的不受影响）
+      baseURL: https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1
+      modelDefaults:
         contextWindow: 1000000
         maxTokens: 131072
-  autoSyncMinutes: 0        # >0 = 启动后延迟 autoSyncDelaySeconds 再每 N 分钟自动登记
+  autoSyncMinutes: 0
   autoSyncDelaySeconds: 120
 ```
 
+`targets` 为空时自动发现可用 provider；`autoSyncMinutes` 为 0 表示只手动同步。
+
 ## 边界
 
-- 只写「探测得到的字段」，探不到的留空走默认值，不猜容量；`contextWindow` / `maxTokens` 如需固定，请在写回后手工补。
-- 密钥走 `ctx.credentials.resolve(apiKeyEnv)`（管理凭据 > 环境变量），不落盘、不打印；宿主进程环境里的旧 key 失效时也能用，因为凭据里的才是权威值。
-- 端点全部 `max_tokens=1`，一次同步的成本约等于几十个 token。
-- **不擅自重启宿主**：模型目录同步永远热生效。只有「DSH 更新」卡换树后会自动安排一次重启，
-  或用户在「宿主重启」卡里两次确认后排程；两者都走包内**内置**的 `lib/restart`。
-  升级流水线最后一步也走内置重启；需要重启时也可以用内置的 `self_restart`。
-- **按宿主裁剪**（0.6.0，0.8.0 补齐重启卡，0.9.0 内置重启）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
-  下整组 `/update/*` 路由不注册。宿主重启卡只在非桌面端、非 Windows（Web 服务端）出现；
-  Windows 桌面端更新走自带更新器、重启直接退出重进。包内已内置重启模块（来自 dsh-restart-planner 0.4.7，协议 MIT），不再需要补装外部插件。
+- 只服务 OpenAI 兼容 `/models` 且能解析 API Key 的 `llm-pi-ai` provider。
+- 密钥只从宿主凭据解析，不写入磁盘、不打印。
+- chat 探活使用 `max_tokens=1`，推理能力探活最多使用 `max_tokens=64`；媒体模型直接跳过。
+- 不猜测模型容量，固定容量通过 `modelDefaults` 配置。
+- 模型刷新和默认模型设置热生效；重启由用户触发或 DSH 升级流水线触发。
+- 面板写入当前 profile；安装插件和启动 DSH 需要使用同一个 profile。

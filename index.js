@@ -1,5 +1,5 @@
 /**
- * dsh-maintenance（原 dsh-qwen-catalog-sync）— 刷新 provider 的模型目录
+ * dsh-maintenance — DSH 维护插件：模型目录、默认模型、DSH 更新与宿主重启
  *
  * 问题：pi-ai 的模型选择器对「内置目录能描述的 provider」直接回目录、**不发网络请求**
  * （见 @deepseek-ai/dsh-llm-pi-ai 的 discoverModels），所以 token plan 上游上了新模型，

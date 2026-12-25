@@ -1,11 +1,11 @@
 /**
- * dsh-qwen-catalog-sync — 默认模型（agent-default-model）维护
+ * dsh-maintenance — 默认模型（agent-default-model）维护
  *
  * 在刷新模型目录的基础上，允许显式读取/设置 DSH 的全局默认模型选择：
  * provider + model + reasoningEffort。写入走宿主自己的 agentDefaultModel 服务
  * 的 saveSelection，与设置页/会话选择器保存默认值是同一条路径（改完热生效）。
  *
- * @module dsh-qwen-catalog-sync/default-model
+ * @module dsh-maintenance/default-model
  */
 
 import { PREFIX, readJsonBody } from './shared.js';
