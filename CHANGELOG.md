@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+**内置宿主重启能力，不再需要另装 dsh-restart-planner。**
+
+- 包内新增 `lib/restart`（基于 dsh-restart-planner 0.4.7，MIT）：提供 `self_restart` 工具（schedule / status / cancel / resume）、重启后自动继续、重启报告；`lib/restart/index.js` 随主插件 `dsh-maintenance` 一起加载。
+- Web 服务端“宿主重启”tab 改为按平台直接出现（非桌面端、非 Windows），`restartRoute` 不再懒加载外部插件。
+- DSH 升级流水线最后一步自动排程重启，同样走包内实现。
+- 保留旧状态目录 `<DSH_HOME>/dsh-restart-planner`，兼容历史报告与待恢复会话标记。
+- 升级时请先卸载旧的 `dsh-restart-planner`；若仍同时安装，内置模块检测到已有 `self_restart` 会自动跳过，避免重复注册与重复投递。
+- 平台能力描述同步更新：Web 端三 tab，Windows 桌面端仅模型 tab（自带更新器、退出重进即重启）。
+
 ## 0.8.0
 
 **插件改名 `dsh-maintenance`，并把 Web 端 / Windows 桌面端的能力差异写进描述。**

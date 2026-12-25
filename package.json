@@ -1,7 +1,7 @@
 {
   "name": "dsh-maintenance",
-  "version": "0.8.0",
-  "description": "DSH maintenance panel: refresh OpenAI-compatible provider model catalogs (Qwen Token Plan by default), set the default provider/model/reasoning effort, and — on Linux/macOS npm-managed Web hosts — upgrade DSH (with compatibility preflight and rollback-safe tree swap) and restart the host. On Windows desktop only the model tab is shown: DSH updates use the desktop app's built-in updater, and restarting is simply quitting and reopening the app.",
+  "version": "0.9.0",
+  "description": "DSH maintenance panel: refresh OpenAI-compatible provider model catalogs (Qwen Token Plan by default), set the default provider/model/reasoning effort, and — on Linux/macOS npm-managed Web hosts — upgrade DSH (with compatibility preflight and rollback-safe tree swap) and restart the host with the built-in restart helper (self_restart tool, scheduled cancel, status and auto-resume). On Windows desktop only the model tab is shown: DSH updates use the desktop app's built-in updater, and restarting is simply quitting and reopening the app.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -14,6 +14,7 @@
     "default-model",
     "self-update",
     "maintenance",
+    "restart",
     "llm"
   ],
   "license": "MIT",
@@ -32,6 +33,7 @@
     "default-model.js",
     "shared.js",
     "self-update.js",
+    "lib",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

@@ -18,6 +18,7 @@ import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 
 import { mountWebUi } from './web-ui.js';
 import { resolveDefaultSelection, saveDefaultSelection, defaultModelReport } from './default-model.js';
+import { apply as applyRestart } from './lib/restart/index.js';
 
 export const name = 'dsh-maintenance';
 
@@ -555,6 +556,11 @@ export function apply(ctx, config) {
 
   // Web 面板：把「刷新模型目录」做成按钮（headless 宿主没有 webServer，自动跳过）。
   mountWebUi(ctx, runSync, targetsOf);
+
+  // 内置宿主重启：self_restart 工具 + 重启后自动继续（不再依赖独立插件）。
+  // 旧用户可能还装着 dsh-restart-planner：内部会检测同名工具并跳过，
+  // 这里再兜一层 try/catch，绝不拖垮模型目录/默认模型等主功能。
+  try { applyRestart(ctx, cfg); } catch (err) { log(ctx, 'warn', `内置重启初始化失败：${err instanceof Error ? err.message : String(err)}`); }
 
   const disposers = [];
 

@@ -1,17 +1,17 @@
 /**
  * dsh-maintenance — Web 面板宿主半身的公共件
  *
- * 路由准入、JSON 收发、profile 目录定位、restart-planner 懒加载。
+ * 路由准入、JSON 收发、profile 目录定位、内置宿主重启能力。
  * web-ui.js（模型目录卡）与 self-update.js（DSH 更新卡）共用，
  * 保证两条路由族的准入与重启语义完全一致。
  *
  * @module dsh-maintenance/shared
  */
 
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import * as core from './lib/restart/core.js';
+import * as plan from './lib/restart/plan.js';
 
 /** 面板调用的接口前缀。 */
 export const PREFIX = '/dsh-qwen-catalog';
@@ -111,32 +111,19 @@ export function profileDirOf(ctx) {
   return join(home, 'profiles', 'web');
 }
 
-/**
- * 懒加载 dsh-restart-planner 的宿主实现（它装在 profile 的 node_modules 里）。
- * 可选依赖：没装就抛错，由调用方降级成「请手动重启」提示，绝不让整张卡报错。
- */
-let plannerCache;
+/** 内置宿主重启实现（来自包内 lib/restart）。 */
 export async function restartPlanner(ctx) {
-  if (plannerCache !== undefined) return plannerCache;
-  const dir = profileDirOf(ctx);
-  const require = createRequire(join(dir, 'package.json'));
-  const corePath = require.resolve('dsh-restart-planner/core');
-  const planPath = require.resolve('dsh-restart-planner/plan');
-  const [core, plan] = await Promise.all([
-    import(pathToFileURL(corePath).href),
-    import(pathToFileURL(planPath).href),
-  ]);
-  plannerCache = { core, plan };
-  return plannerCache;
+  return { core, plan };
 }
 
-/** restart-planner 的公共选项：状态目录、会话根、体检地址、调用方 pid。 */
+/** 内置重启的公共选项：状态目录、会话根、体检地址、调用方 pid。 */
 export function plannerOptions(ctx, plan, port) {
   return {
     stateDir: plan.resolveStateDir(process.env, homedir()),
     sessionRoot: plan.resolveSessionRoot(process.env, homedir()),
     healthUrl: `http://127.0.0.1:${port}/`,
     callerPid: process.pid,
+    allowSelfRestart: true,
     config: { ...plan.DEFAULTS },
   };
 }

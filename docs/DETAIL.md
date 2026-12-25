@@ -44,9 +44,9 @@
 
 宿主侧路由（`web-ui.js`，仅本机回环可用，走宿主 `connection` 准入闸）：
 
-**平台差异**：Web 端（Linux/macOS npm 托管服务端）有三个 tab：模型与默认模型、DSH 更新、宿主重启（后者要求装了 `dsh-restart-planner`）。
+**平台差异**：Web 端（Linux/macOS npm 托管服务端）有三个 tab：模型与默认模型、DSH 更新、宿主重启。
 Windows 桌面端只有「模型与默认模型」一个 tab：DSH 更新由桌面端自带更新器负责，重启直接退出程序再重新进入即可。
-能力判定走 `GET /platform`：`dshUpdate` 来自 `hostEnv()`，`restartRoute` 只在非桌面端、非 Windows 且能懒加载 `dsh-restart-planner` 时为 `true`。
+能力判定走 `GET /platform`：`dshUpdate` 来自 `hostEnv()`，`restartRoute` 在非桌面端、非 Windows（Web 服务端）时为 `true`，由包内 `lib/restart` 内置实现。
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
@@ -92,9 +92,8 @@ config:
 - 密钥走 `ctx.credentials.resolve(apiKeyEnv)`（管理凭据 > 环境变量），不落盘、不打印；宿主进程环境里的旧 key 失效时也能用，因为凭据里的才是权威值。
 - 端点全部 `max_tokens=1`，一次同步的成本约等于几十个 token。
 - **不擅自重启宿主**：模型目录同步永远热生效。只有「DSH 更新」卡换树后会自动安排一次重启，
-  或用户在「宿主重启」卡里两次确认后排程；两者都经**可选**懒加载的 `dsh-restart-planner`，
-  没装时整张「宿主重启」卡不出现（0.6.0 起改为能力驱动，不再是点了才报 `Cannot find module`），
-  升级流水线最后一步也降级为「请手动重启」提示。需要重启时也可以用宿主的 `self_restart`。
-- **按宿主裁剪**（0.6.0，0.8.0 补齐重启卡）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
-  下整组 `/update/*` 路由不注册。宿主重启卡只在非桌面端、非 Windows 且装了 `dsh-restart-planner` 时出现；
-  Windows 桌面端更新走自带更新器、重启直接退出重进。换成其他机器时只需装这一个插件，不必再补装 restart-planner。
+  或用户在「宿主重启」卡里两次确认后排程；两者都走包内**内置**的 `lib/restart`。
+  升级流水线最后一步也走内置重启；需要重启时也可以用内置的 `self_restart`。
+- **按宿主裁剪**（0.6.0，0.8.0 补齐重启卡，0.9.0 内置重启）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
+  下整组 `/update/*` 路由不注册。宿主重启卡只在非桌面端、非 Windows（Web 服务端）出现；
+  Windows 桌面端更新走自带更新器、重启直接退出重进。包内已内置重启模块（来自 dsh-restart-planner 0.4.7，协议 MIT），不再需要补装外部插件。

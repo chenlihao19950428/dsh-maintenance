@@ -16,11 +16,11 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
   - 探活同时判断：chat 可用 / 是否认 `developer` 角色 / 是否支持 `reasoning_effort` / 是否吃图片输入
   - 图片 / 视频 / 音频 / 路由类模型按 id 正则自动跳过，不混进文本选择器
   - 目录里已有的 id 只登记 `{ id }`（其余字段继承目录），目录没有的才写全字段
-- 🖥 **Web 面板**：DSH Web 左栏「维护」→ **模型目录**卡（预览 / 刷新 / 重新读取，处处可用）与 **默认模型**卡（显式指定 provider / 模型 / 思考强度，写回 profile 并热生效）；服务端 npm 托管的宿主上另有**DSH 更新**卡（检查新版本 / 发布说明 / 兼容预检 / 一键升级），装了 `dsh-restart-planner` 时还有**宿主重启**卡（排程 / 撤销 / 自动重连）
+- 🖥 **Web 面板**：DSH Web 左栏「维护」→ **模型目录**卡（预览 / 刷新 / 重新读取，处处可用）与 **默认模型**卡（显式指定 provider / 模型 / 思考强度，写回 profile 并热生效）；服务端 npm 托管的宿主上另有**DSH 更新**卡（检查新版本 / 发布说明 / 兼容预检 / 一键升级），Web 服务端还有**宿主重启**卡（排程 / 撤销 / 自动重连）
 - 🎯 **默认模型**（0.7.0 起）：在面板或工具里显式指定新会话的默认 provider / 模型 / 思考强度；只改 `agent-default-model` 那条配置，当前已开的会话不受影响
 - ⬆️ **DSH 本体更新**（0.5.0 起）：查 npm 上的 `@deepseek-ai/dsh` 新版，确认后装新树 → 双校验 → 精确兼容复检 → 换树（旧树保留 `.bak-<旧版本>` 可回滚）→ 自动安排重启
 - 🤖 **Agent 工具**：`sync_model_catalog`（`apply: true` 才写），默认 dry run；`set_default_model`（`provider` / `model` / `reasoningEffort`，`dryRun: true` 只预览）
-- 🪶 **没有额外运行时依赖**：panel 走宿主自带的 `webServer` 路由；重启经 `dsh-restart-planner` **可选**懒加载，没装就提示手动重启
+- 🪶 **没有额外运行时依赖**：panel 走宿主自带的 `webServer` 路由；宿主重启由包内 `lib/restart` **内置**提供（`self_restart` 工具、排程 / 撤销 / 状态 / 重启后自动继续），不再需要另装 `dsh-restart-planner`
 
 ## 平台差异（Web 端 vs Windows 桌面端）
 
@@ -31,18 +31,17 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
 | 模型目录刷新（模型与默认模型 tab） | 显示，写配置热生效 | 显示，写配置热生效 |
 | 默认模型 | 显示，写配置热生效 | 显示，写配置热生效 |
 | DSH 更新 | 显示为「DSH 更新」tab | 不显示：Windows 桌面端自带更新功能 |
-| 宿主重启 | 显示为「宿主重启」tab（装了 `dsh-restart-planner` 时） | 不显示：退出程序重新进入即可 |
+| 宿主重启 | 显示为「宿主重启」tab | 不显示：退出程序重新进入即可 |
 
 判定来源是宿主 `GET /dsh-qwen-catalog/platform`：
 `dshUpdate` 来自 `hostEnv()`（Electron / `DSH_PROFILE=desktop`、非 Linux/macOS 平台、非本机 npm 安装树都返回 `false`）；
-`restartRoute` 仅在非桌面端、非 Windows 且能懒加载 `dsh-restart-planner` 时为 `true`。
+`restartRoute` 仅在非桌面端、非 Windows（即 Web 服务端）时为 `true`，由内置重启模块提供，不依赖外部插件。
 所以本机 DSH Web 是「模型与默认模型 / DSH 更新 / 宿主重启」三个 tab，Windows 桌面端只有「模型与默认模型」一个 tab。
 
 ## 它不做什么
 
 - **不擅自重启宿主**。只有「DSH 更新」卡完成换树后才自动安排一次重启，或由
-  「宿主重启」卡经用户两次确认后排程（均经可选的 `dsh-restart-planner`，没装就
-  提示手动重启）；模型目录卡写配置永远热生效、不重启。
+  「宿主重启」卡经用户两次确认后排程（均经包内内置重启模块）；模型目录卡写配置永远热生效、不重启。
 - **不处理非 OpenAI 兼容的 `/models`**（见下面的适用范围）。
 - **不猜模型容量**：目录里没有的模型只写探得到的字段；需要固定 `contextWindow`/`maxTokens` 时用 `modelDefaults`。
 
@@ -175,10 +174,8 @@ Windows 等非 Linux/macOS 平台、运行的不是本机 npm 安装树（源码
 
 ### 1. 面板红字 `Cannot find module 'dsh-restart-planner/core'`
 
-0.3.x 的「宿主重启」卡在宿主侧懒加载 `dsh-restart-planner/core`，但 `package.json` 没声明这个依赖，
-profile 里没装就整张卡报错，连带看起来像「插件坏了」。
-**修复**：0.4.0 直接移除重启功能与这个依赖，重启交给宿主自带的 `self_restart`。
-如果还在用旧版且暂时不想升级，可临时补装：`dsh plugin --profile <name> add dsh-restart-planner@0.4.6`（这只是绕过，不推荐长期保留）。
+这是 0.3.x 的历史问题（当时懒加载外部 `dsh-restart-planner` 而 `package.json` 没声明依赖）。
+**0.9.0 起已彻底内置到包内 `lib/restart`，不再需要安装 `dsh-restart-planner`**；如果 profile 里还装着旧插件，请先 `dsh plugin --profile <name> remove dsh-restart-planner` 再升级本插件，避免 `self_restart` 工具名重复。
 
 ### 2. 点「刷新模型目录」显示成功，选择器里还是没有
 
