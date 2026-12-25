@@ -1,5 +1,5 @@
 /**
- * dsh-qwen-catalog-sync — 刷新 provider 的模型目录
+ * dsh-maintenance（原 dsh-qwen-catalog-sync）— 刷新 provider 的模型目录
  *
  * 问题：pi-ai 的模型选择器对「内置目录能描述的 provider」直接回目录、**不发网络请求**
  * （见 @deepseek-ai/dsh-llm-pi-ai 的 discoverModels），所以 token plan 上游上了新模型，
@@ -10,7 +10,7 @@
  * 通过 ctx.settings.mutate 写回 profile patch —— 这是设置页同一条热生效路径，
  * 不用重启宿主。
  *
- * @module dsh-qwen-catalog-sync
+ * @module dsh-maintenance
  */
 
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { mountWebUi } from './web-ui.js';
 import { resolveDefaultSelection, saveDefaultSelection, defaultModelReport } from './default-model.js';
 
-export const name = 'dsh-qwen-catalog-sync';
+export const name = 'dsh-maintenance';
 
 /** 拿不到就退化，不报错。 */
 export const inject = ['tools', 'settings', 'llm', 'credentials'];
@@ -680,9 +680,9 @@ export function apply(ctx, config) {
       runSync({ apply: true }).then(
         (value) => {
           const changed = (value.targets ?? []).filter((row) => row.changed === true);
-          if (changed.length > 0) log(ctx, 'info', 'qwen-catalog-sync: 已自动登记新模型 %o', changed.map((row) => row.added.map((item) => item.id)));
+          if (changed.length > 0) log(ctx, 'info', 'dsh-maintenance: 已自动登记新模型 %o', changed.map((row) => row.added.map((item) => item.id)));
         },
-        (error) => log(ctx, 'warn', 'qwen-catalog-sync: 自动同步失败 %s', error instanceof Error ? error.message : String(error)),
+        (error) => log(ctx, 'warn', 'dsh-maintenance: 自动同步失败 %s', error instanceof Error ? error.message : String(error)),
       );
     const timer = setTimeout(() => {
       void run();
@@ -703,7 +703,7 @@ export function apply(ctx, config) {
           /* 卸载失败不阻断宿主退出 */
         }
       }
-    }, 'dsh-qwen-catalog-sync: teardown');
+    }, 'dsh-maintenance: teardown');
   }
 }
 /** 内部函数导出，给独立冒烟脚本用（宿主不读这些）。 */

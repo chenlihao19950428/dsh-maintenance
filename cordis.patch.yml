@@ -1,7 +1,7 @@
 # dsh bundle patch: inserts this plugin into a profile's layer stack.
 - insert:
     - id: qwen-catalog-sync
-      name: 'dsh-qwen-catalog-sync'
+      name: 'dsh-maintenance'
       config:
         # 留空 = 自动发现：把 profile 里「配了 apiKeyEnv 且已有 models 列表」的 provider 都同步。
         # 想只同步某一个，就像下面这样显式写一条：

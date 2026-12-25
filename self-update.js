@@ -1,5 +1,5 @@
 /**
- * dsh-qwen-catalog-sync — 「DSH 更新」卡的宿主半身
+ * dsh-maintenance — 「DSH 更新」卡的宿主半身
  *
  * 检查 @deepseek-ai/dsh 的新版本、拉发布说明、预检 profile 里插件的兼容范围，
  * 确认后执行升级流水线：
@@ -27,7 +27,7 @@
  * - 任一前置步骤失败都不动当前安装树；暂存目录保留供排查。
  * - 同一时刻只允许一个升级任务。
  *
- * @module dsh-qwen-catalog-sync/self-update
+ * @module dsh-maintenance/self-update
  */
 
 import { spawn } from 'node:child_process';
@@ -87,7 +87,7 @@ export function hostEnv() {
   const base = { platform, desktop, argv1, installAnchor, profile };
   if (desktop) return { ...base, ok: false, reason: '当前是桌面端宿主，DSH 更新由桌面端自己负责' };
   if (!NPM_PLATFORMS.has(platform)) {
-    return { ...base, ok: false, reason: `当前平台 ${platform} 的安装树不是可换树的 npm 目录（Windows 桌面端由其自身更新器处理）` };
+    return { ...base, ok: false, reason: `当前平台 ${platform} 不提供 DSH 本体更新（Windows 桌面端使用自带更新器）` };
   }
   // 宿主明确告诉我们在别的目录跑（源码检出 / 只读镜像），本机这份 tree 改了也没意义。
   if (installAnchor && argv1) {
@@ -254,7 +254,7 @@ async function registryInfo(ctx, force = false) {
 async function releaseNotes(version) {
   try {
     const res = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/tags/dsh-v${version}`, {
-      headers: { 'user-agent': 'dsh-qwen-catalog-sync', accept: 'application/vnd.github+json' },
+      headers: { 'user-agent': 'dsh-maintenance', accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
@@ -529,7 +529,7 @@ async function runUpgrade(ctx, port, target, opts, claimed) {
  */
 export function mountSelfUpdate(ctx, scope, server, wrap, port, env = hostEnv()) {
   if (!env.ok) {
-    const log = ctx?.logger?.('dsh-qwen-catalog-sync') ?? ctx?.logger?.('dsh-qwen-catalog');
+    const log = ctx?.logger?.('dsh-maintenance') ?? ctx?.logger?.('dsh-qwen-catalog');
     try { log?.('info')?.('DSH 更新卡不挂载：%s', env.reason); } catch { /* 日志不可用不影响启动 */ }
     return;
   }

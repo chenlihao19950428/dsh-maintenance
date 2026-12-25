@@ -1,11 +1,11 @@
 /**
- * dsh-qwen-catalog-sync — Web 面板宿主半身的公共件
+ * dsh-maintenance — Web 面板宿主半身的公共件
  *
  * 路由准入、JSON 收发、profile 目录定位、restart-planner 懒加载。
  * web-ui.js（模型目录卡）与 self-update.js（DSH 更新卡）共用，
  * 保证两条路由族的准入与重启语义完全一致。
  *
- * @module dsh-qwen-catalog-sync/shared
+ * @module dsh-maintenance/shared
  */
 
 import { createRequire } from 'node:module';

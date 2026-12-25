@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+**插件改名 `dsh-maintenance`，并把 Web 端 / Windows 桌面端的能力差异写进描述。**
+
+- 包名与插件标识改为 `dsh-maintenance`（原 `dsh-qwen-catalog-sync`）；路由前缀 `/dsh-qwen-catalog/*` 与配置条目 id `qwen-catalog-sync` 保持不变以兼容已有配置。
+- 平台裁剪补齐：宿主重启（`restartRoute`）只在非桌面端、非 Windows 且能懒加载 `dsh-restart-planner` 时为 `true`；Windows 桌面端只保留「模型与默认模型」一个 tab。
+- README / docs / locale 描述写清 Web 端三个 tab（模型与默认模型、DSH 更新、宿主重启）与 Windows 桌面端一个 tab 的差异：Windows 自带更新器负责 DSH 更新，退出程序重新进入即可重启；面板副标题也会按探测结果显示这段说明。
+
 ## 0.7.1
 
 **维护面板改版：固定顶部 tab + 内容区独立滚动。**

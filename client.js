@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-qwen-catalog-sync',
+  id: 'dsh-maintenance',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -922,9 +922,12 @@ window.__ModuleLoader__.load({
       if (updateOn) tabs.push({ id: 'update', label: 'DSH 更新' });
       if (restartOn) tabs.push({ id: 'restart', label: '宿主重启' });
       const active = tabs.some((t) => t.id === tab) ? tab : 'models';
-      const head = env !== undefined && env !== false && env.dshUpdate === false && !restartOn
-        ? '这里只保留 Qwen Token Plan 模型目录与默认模型维护；DSH 更新与宿主重启走宿主自带的方式。'
-        : 'DSH 本体更新、宿主重启、模型目录与默认模型维护。点一下就好，不用再找 agent 代劳。';
+      const desktopOnly = env !== undefined && env !== false && (env.desktop === true || env.platform === 'win32');
+      const head = desktopOnly
+        ? 'Windows/桌面端：DSH 更新由宿主自带更新器负责，重启直接退出程序再重新进入；这里只保留模型目录与默认模型维护。'
+        : env !== undefined && env !== false && env.dshUpdate === false && !restartOn
+          ? '这里只保留模型目录与默认模型维护；DSH 更新与宿主重启走宿主自带的方式。'
+          : 'DSH 本体更新、宿主重启、模型目录与默认模型维护。点一下就好，不用再找 agent 代劳。';
       const body = active === 'models'
         ? h(
             React.Fragment,
@@ -949,7 +952,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'mcs-head' },
               h('h1', { className: 'mcs-title' }, '维护'),
-              h('span', { className: 'mcs-pill' }, 'qwen-catalog-sync'),
+              h('span', { className: 'mcs-pill' }, 'dsh-maintenance'),
             ),
             h('p', { className: 'mcs-sub' }, head),
             h(

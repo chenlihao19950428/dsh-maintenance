@@ -1,4 +1,6 @@
-# dsh-qwen-catalog-sync
+# dsh-maintenance
+
+> 原名 `dsh-qwen-catalog-sync`。现在插件已覆盖模型目录刷新、默认模型、DSH 本体更新与宿主重启，按平台自动裁剪。
 
 让 **上游新模型自己出现在 DSH 的模型选择器里** —— 不用再手工往 `cordis.patch.yml` 里抄一条。
 
@@ -19,6 +21,22 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
 - ⬆️ **DSH 本体更新**（0.5.0 起）：查 npm 上的 `@deepseek-ai/dsh` 新版，确认后装新树 → 双校验 → 精确兼容复检 → 换树（旧树保留 `.bak-<旧版本>` 可回滚）→ 自动安排重启
 - 🤖 **Agent 工具**：`sync_model_catalog`（`apply: true` 才写），默认 dry run；`set_default_model`（`provider` / `model` / `reasoningEffort`，`dryRun: true` 只预览）
 - 🪶 **没有额外运行时依赖**：panel 走宿主自带的 `webServer` 路由；重启经 `dsh-restart-planner` **可选**懒加载，没装就提示手动重启
+
+## 平台差异（Web 端 vs Windows 桌面端）
+
+面板按宿主能力自动裁剪，不需要手动开关：
+
+| 能力 | Web 端（Linux/macOS npm 托管服务端，如本机） | Windows 桌面端 |
+| --- | --- | --- |
+| 模型目录刷新（模型与默认模型 tab） | 显示，写配置热生效 | 显示，写配置热生效 |
+| 默认模型 | 显示，写配置热生效 | 显示，写配置热生效 |
+| DSH 更新 | 显示为「DSH 更新」tab | 不显示：Windows 桌面端自带更新功能 |
+| 宿主重启 | 显示为「宿主重启」tab（装了 `dsh-restart-planner` 时） | 不显示：退出程序重新进入即可 |
+
+判定来源是宿主 `GET /dsh-qwen-catalog/platform`：
+`dshUpdate` 来自 `hostEnv()`（Electron / `DSH_PROFILE=desktop`、非 Linux/macOS 平台、非本机 npm 安装树都返回 `false`）；
+`restartRoute` 仅在非桌面端、非 Windows 且能懒加载 `dsh-restart-planner` 时为 `true`。
+所以本机 DSH Web 是「模型与默认模型 / DSH 更新 / 宿主重启」三个 tab，Windows 桌面端只有「模型与默认模型」一个 tab。
 
 ## 它不做什么
 
@@ -43,16 +61,16 @@ DSH 的模型选择器对「pi-ai 内置目录能描述的 provider」直接读�
 
 ## 安装
 
-Web 界面：**Plugins → Add plugin**，填 `dsh-qwen-catalog-sync`（npm 发布后）或 `github:<user>/<repo>`。
+Web 界面：**Plugins → Add plugin**，填 `dsh-maintenance`（npm 发布后）或 `github:<user>/<repo>`。
 
 命令行（以桌面版默认的 `desktop` profile 为例；Web 部署换成 `--profile web` 或你的 profile 名）：
 
 ```sh
 # 还没发 npm 时直接从 GitHub 装
-dsh plugin --profile desktop add github:chenlihao19950428/dsh-qwen-catalog-sync
+dsh plugin --profile desktop add github:chenlihao19950428/dsh-maintenance
 
 # npm 发布后
-dsh plugin --profile desktop add dsh-qwen-catalog-sync
+dsh plugin --profile desktop add dsh-maintenance
 ```
 
 装完**重启一次 DSH**：插件的宿主侧代码（工具 + `/dsh-qwen-catalog/*` 路由）要重新加载；
@@ -73,7 +91,7 @@ dsh plugin --profile desktop add dsh-qwen-catalog-sync
 ```yaml
 - insert:
     - id: qwen-catalog-sync
-      name: 'dsh-qwen-catalog-sync'
+      name: 'dsh-maintenance'
       config:
         targets:
           - settingsNs: llm-pi-ai

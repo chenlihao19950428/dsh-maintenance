@@ -1,7 +1,7 @@
 {
-  "name": "dsh-qwen-catalog-sync",
-  "version": "0.7.1",
-  "description": "Maintenance panel for DSH: check & one-click upgrade the DSH host itself (@deepseek-ai/dsh) with plugin-compatibility preflight and rollback-safe tree swap, refresh the Qwen Token Plan (any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint, and explicitly set the default provider/model/reasoning effort.",
+  "name": "dsh-maintenance",
+  "version": "0.8.0",
+  "description": "DSH maintenance panel: refresh OpenAI-compatible provider model catalogs (Qwen Token Plan by default), set the default provider/model/reasoning effort, and — on Linux/macOS npm-managed Web hosts — upgrade DSH (with compatibility preflight and rollback-safe tree swap) and restart the host. On Windows desktop only the model tab is shown: DSH updates use the desktop app's built-in updater, and restarting is simply quitting and reopening the app.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -11,6 +11,7 @@
     "qwen-token-plan",
     "token-plan",
     "model-catalog",
+    "default-model",
     "self-update",
     "maintenance",
     "llm"
@@ -53,12 +54,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/chenlihao19950428/dsh-qwen-catalog-sync.git"
+    "url": "git+https://github.com/chenlihao19950428/dsh-maintenance.git"
   },
   "bugs": {
-    "url": "https://github.com/chenlihao19950428/dsh-qwen-catalog-sync/issues"
+    "url": "https://github.com/chenlihao19950428/dsh-maintenance/issues"
   },
-  "homepage": "https://github.com/chenlihao19950428/dsh-qwen-catalog-sync#readme",
+  "homepage": "https://github.com/chenlihao19950428/dsh-maintenance#readme",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

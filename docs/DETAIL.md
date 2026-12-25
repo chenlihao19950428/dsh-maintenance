@@ -1,6 +1,8 @@
-# Model catalog refresh
+# dsh-maintenance — Model catalog refresh
 
 让「上游上了新模型、这边选择器里没有」这件事自己解决。
+
+> 原名 `dsh-qwen-catalog-sync`；0.8.0 起插件名为 `dsh-maintenance`，覆盖模型目录、默认模型、DSH 更新与宿主重启。
 
 ## 为什么需要它
 
@@ -41,6 +43,10 @@
 - 结果显示成几行可读的文本；写入成功后会提示「选择器若未更新，重开一次或刷新页面」。
 
 宿主侧路由（`web-ui.js`，仅本机回环可用，走宿主 `connection` 准入闸）：
+
+**平台差异**：Web 端（Linux/macOS npm 托管服务端）有三个 tab：模型与默认模型、DSH 更新、宿主重启（后者要求装了 `dsh-restart-planner`）。
+Windows 桌面端只有「模型与默认模型」一个 tab：DSH 更新由桌面端自带更新器负责，重启直接退出程序再重新进入即可。
+能力判定走 `GET /platform`：`dshUpdate` 来自 `hostEnv()`，`restartRoute` 只在非桌面端、非 Windows 且能懒加载 `dsh-restart-planner` 时为 `true`。
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
@@ -89,5 +95,6 @@ config:
   或用户在「宿主重启」卡里两次确认后排程；两者都经**可选**懒加载的 `dsh-restart-planner`，
   没装时整张「宿主重启」卡不出现（0.6.0 起改为能力驱动，不再是点了才报 `Cannot find module`），
   升级流水线最后一步也降级为「请手动重启」提示。需要重启时也可以用宿主的 `self_restart`。
-- **按宿主裁剪**（0.6.0）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
-  下整组 `/update/*` 路由不注册。换成其他机器时只需装这一个插件，不必再补装 restart-planner。
+- **按宿主裁剪**（0.6.0，0.8.0 补齐重启卡）：DSH 更新只在服务端 npm 托管的宿主可用；桌面端 / Windows / 非本机安装树
+  下整组 `/update/*` 路由不注册。宿主重启卡只在非桌面端、非 Windows 且装了 `dsh-restart-planner` 时出现；
+  Windows 桌面端更新走自带更新器、重启直接退出重进。换成其他机器时只需装这一个插件，不必再补装 restart-planner。

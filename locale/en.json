@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Maintenance (DSH update + model catalog + default model)",
-    "description": "Maintenance panel: (1) DSH update — check @deepseek-ai/dsh for a new release, read its notes and a plugin-compatibility preflight, then upgrade in one click (install a new tree, verify, swap, restart; the old tree is kept for rollback). (2) Model catalog — ask a provider endpoint for its model list and register models the local configuration does not know yet; dry run by default, applying writes the profile configuration live. Non-chat models are skipped by a probe request. (3) Default model — explicitly set the default provider / model / reasoning effort for new sessions, written to the profile configuration live.",
+    "title": "Maintenance (model catalog + default model + Web host update/restart)",
+    "description": "Maintenance panel, trimmed automatically by host capabilities: (1) Model catalog — ask a provider endpoint for its model list and register models the local configuration does not know yet; dry run by default, applying writes the profile configuration live; non-chat models are skipped by a probe request. (2) Default model — explicitly set the default provider / model / reasoning effort for new sessions, written to the profile configuration live. (3) DSH update (Linux/macOS npm-managed Web hosts only) — check @deepseek-ai/dsh for a new release, read its notes and a plugin-compatibility preflight, then upgrade in one click (install a new tree, verify, swap, restart; the old tree is kept for rollback). (4) Host restart (Web hosts with dsh-restart-planner installed) — schedule a restart. On Windows desktop only the model tab (model catalog + default model) is shown: DSH updates use the desktop app's built-in updater, and restarting is simply quitting and reopening the app.",
     "detail": "docs/DETAIL.md"
   }
 }

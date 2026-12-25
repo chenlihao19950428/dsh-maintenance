@@ -1,5 +1,5 @@
 /**
- * dsh-qwen-catalog-sync — Web 面板的宿主半身
+ * dsh-maintenance — Web 面板的宿主半身
  *
  * 浏览器里那块面板有两张卡：「DSH 更新」（self-update.js）与「模型目录」。
  * 模型目录按钮背后是这里的两条路由 —— 它们跟工具走同一套实现（runSync），
@@ -12,7 +12,7 @@
  * 手动重启提示，绝不让整张卡报错（0.3.x 曾因此红字，0.4.0 移除，0.5.0 以
  * 可选方式接回，只服务 DSH 升级后的重启）。
  *
- * @module dsh-qwen-catalog-sync/web-ui
+ * @module dsh-maintenance/web-ui
  */
 
 import {
@@ -79,7 +79,10 @@ export function mountWebUi(ctx, runSync, targets) {
     };
 
     // 宿主能力判定只算一次：它决定这张面板里有几张卡（DSH 更新 / 宿主重启）。
+    // 重启卡只在 Web 服务端（非桌面端、非 Windows）且装了 restart-planner 时出现；
+    // Windows/桌面端退出重进即可，不提供重启卡。
     const env = hostEnv();
+    const restartAllowed = !env.desktop && env.platform !== 'win32';
     // 宿主重启能力：懒加载 restart-planner 判一次，没装就整张卡不出现（别让人点了才报错）。
     // 懒解析放在首次调用 /platform 时做，失败缓存成 false，不影响面板其余部分。
     let restartCapable = null;
@@ -105,7 +108,7 @@ export function mountWebUi(ctx, runSync, targets) {
           dshUpdate: env.ok,
           dshUpdateReason: env.ok ? null : env.reason,
           // 宿主重启依赖 restart-planner 的能力，装在任意平台都可能有。
-          restartRoute: await canRestart(),
+          restartRoute: restartAllowed ? await canRestart() : false,
         })),
       },
       {
